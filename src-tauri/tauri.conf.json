@@ -26,7 +26,12 @@
     "targets": "all",
     "useLocalToolsDir": true,
     "resources": {
-      "resources/speech-models/*": "speech-models/"
+      "resources/speech-models/encoder-epoch-99-avg-1.int8.onnx": "speech-models/encoder-epoch-99-avg-1.int8.onnx",
+      "resources/speech-models/decoder-epoch-99-avg-1.onnx": "speech-models/decoder-epoch-99-avg-1.onnx",
+      "resources/speech-models/joiner-epoch-99-avg-1.int8.onnx": "speech-models/joiner-epoch-99-avg-1.int8.onnx",
+      "resources/speech-models/tokens.txt": "speech-models/tokens.txt",
+      "../speech-model-candidates/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25": "speech-models/qwen3",
+      "resources/speech-models/MODEL-NOTICE.txt": "speech-models/MODEL-NOTICE.txt"
     },
     "windows": {
       "webviewInstallMode": {
@@ -54,3 +59,4 @@
     }
   }
 }
+

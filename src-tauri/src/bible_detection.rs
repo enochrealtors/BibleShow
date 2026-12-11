@@ -177,9 +177,22 @@ fn aliases_for(number: i64, name: &str) -> Vec<Vec<String>> {
     } else if canonical.len() == 1 && canonical[0].len() > 4 {
         aliases.push(vec![canonical[0][..3].into()]);
     }
+    // These recording-derived aliases still require a valid chapter and verse below.
     match number {
-        19 => aliases.extend([vec!["psalm".into()], vec!["ps".into()]]),
+        2 => aliases.push(words("Exodos")),
+        8 => aliases.push(words("Roots")),
+        15 => aliases.push(words("Isra")),
+        18 => aliases.push(words("Jubi")),
+        19 => aliases.extend([words("Some"), vec!["psalm".into()], vec!["ps".into()]]),
+        20 => aliases.push(words("Robert Shoved Her")),
+        21 => aliases.push(words("At Least His")),
+        24 => aliases.push(words("During My Elp")),
+        25 => aliases.extend([words("Lamentation Shephster"), words("Lamethitian")]),
+        42 => aliases.push(words("Loop")),
+        44 => aliases.extend([words("At the Apostle"), words("Acts of the Apostle")]),
         22 => aliases.push(words("Song of Songs")),
+        58 => aliases.push(words("He Pulls")),
+        66 => aliases.extend([words("Revelations"), words("Revolutions")]),
         _ => {}
     }
     aliases.sort();
@@ -220,8 +233,7 @@ fn tokenize(value: &str) -> Vec<Token> {
 fn parse_reference_tail(text: &str, offset: usize) -> Option<(i64, Option<i64>, Option<i64>)> {
     let mut cursor = offset;
     skip_space(text, &mut cursor);
-    let chapter_word =
-        consume_word(text, &mut cursor, "chapter") || consume_word(text, &mut cursor, "chapters");
+    let chapter_word = consume_one_of(text, &mut cursor, &["chapter", "chapters", "chatter"]);
     if chapter_word {
         skip_space(text, &mut cursor);
     }
@@ -233,12 +245,17 @@ fn parse_reference_tail(text: &str, offset: usize) -> Option<(i64, Option<i64>, 
         skip_space(text, &mut cursor);
     }
 
-    let explicit_verse = if text[cursor..].starts_with(':') {
+    let explicit_verse = if text[cursor..].starts_with(':') || text[cursor..].starts_with('/') {
         cursor += 1;
         skip_space(text, &mut cursor);
         true
-    } else if consume_word(text, &mut cursor, "verse") || consume_word(text, &mut cursor, "verses")
-    {
+    } else if consume_one_of(
+        text,
+        &mut cursor,
+        &[
+            "verse", "verses", "vas", "vast", "fast", "visit", "was", "is", "this", "plus",
+        ],
+    ) {
         skip_space(text, &mut cursor);
         true
     } else {
@@ -252,12 +269,17 @@ fn parse_reference_tail(text: &str, offset: usize) -> Option<(i64, Option<i64>, 
         return Some((chapter, None, None));
     }
     let start = read_number(text, &mut cursor)?;
-    let end = parse_range_end(text, &mut cursor).unwrap_or(start);
+    let end = parse_range_end(text, &mut cursor, start).unwrap_or(start);
     (end >= start).then_some((chapter, Some(start), Some(end)))
 }
 
-fn parse_range_end(text: &str, cursor: &mut usize) -> Option<i64> {
+fn parse_range_end(text: &str, cursor: &mut usize, start: i64) -> Option<i64> {
     skip_space(text, cursor);
+    if consume_word(text, cursor, "and") {
+        skip_space(text, cursor);
+        let end = read_number(text, cursor)?;
+        return (end == start + 1).then_some(end);
+    }
     if text[*cursor..].starts_with("–") {
         *cursor += "–".len();
     } else if text[*cursor..].starts_with('-') {
@@ -269,6 +291,10 @@ fn parse_range_end(text: &str, cursor: &mut usize) -> Option<i64> {
     }
     skip_space(text, cursor);
     read_number(text, cursor)
+}
+
+fn consume_one_of(text: &str, cursor: &mut usize, words: &[&str]) -> bool {
+    words.iter().any(|word| consume_word(text, cursor, word))
 }
 
 fn consume_word(text: &str, cursor: &mut usize, expected: &str) -> bool {
@@ -445,6 +471,7 @@ fn number_word(word: &str) -> Option<i64> {
         "seventy" => 70,
         "eighty" => 80,
         "ninety" => 90,
+        "full" => 4,
         _ => return None,
     })
 }
@@ -622,11 +649,25 @@ mod tests {
     fn kjv_books() -> Vec<(i64, String)> {
         [
             (1, "Genesis"),
+            (2, "Exodus"),
+            (8, "Ruth"),
+            (15, "Ezra"),
+            (18, "Job"),
             (19, "Psalms"),
+            (20, "Proverbs"),
+            (21, "Ecclesiastes"),
+            (24, "Jeremiah"),
+            (25, "Lamentations"),
+            (28, "Hosea"),
             (40, "Matthew"),
+            (42, "Luke"),
             (43, "John"),
+            (44, "Acts"),
             (45, "Romans"),
             (46, "1 Corinthians"),
+            (58, "Hebrews"),
+            (59, "James"),
+            (66, "Revelation"),
         ]
         .into_iter()
         .map(|(number, name)| (number, name.to_string()))
@@ -678,6 +719,117 @@ mod tests {
                 found[2].verse_end
             ),
             (13, Some(4), Some(7))
+        );
+    }
+
+    #[test]
+    fn recognizes_reported_hebrews_and_revelation_transcripts() {
+        let books = kjv_books();
+        let found = parse_references("He pulls chapter 6 verse 1 to 10", &books);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (
+                found[0].book_number,
+                found[0].chapter_number,
+                found[0].verse_start,
+                found[0].verse_end
+            ),
+            (58, 6, Some(1), Some(10))
+        );
+
+        let found = parse_references("Revolutions 1/5", &books);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (
+                found[0].book_number,
+                found[0].chapter_number,
+                found[0].verse_start
+            ),
+            (66, 1, Some(5))
+        );
+
+        let found = parse_references("Revelations 1 5", &books);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (
+                found[0].book_number,
+                found[0].chapter_number,
+                found[0].verse_start
+            ),
+            (66, 1, Some(5))
+        );
+    }
+
+    #[test]
+    fn parses_recoverable_reference_errors_from_the_recording() {
+        let books = kjv_books();
+        let examples = [
+            ("ISRA TWO IS FULL", 15, 2, 4, 4),
+            ("SOME NINETY ONE THIS ONE", 19, 91, 1, 1),
+            ("ROBERT SHOVED HER TEN VAST ONE", 20, 10, 1, 1),
+            ("ROOTS ONE VERSE TWO", 8, 1, 2, 2),
+            ("EXODOS TWENTY WAS ONE TO TEN", 2, 20, 1, 10),
+            ("LOOP ONE FIVE TO TEN", 42, 1, 5, 10),
+            ("AT THE APOSTLE CHATTER FIVE VAS ONE TO SIX", 44, 5, 1, 6),
+        ];
+        for (transcript, book, chapter, first, last) in examples {
+            let found = parse_references(transcript, &books);
+            assert_eq!(found.len(), 1, "{transcript}");
+            assert_eq!(
+                (
+                    found[0].book_number,
+                    found[0].chapter_number,
+                    found[0].verse_start,
+                    found[0].verse_end,
+                ),
+                (book, chapter, Some(first), Some(last)),
+                "{transcript}"
+            );
+        }
+
+        let found = parse_references(
+            "DURING MY ELP FIVE FOUR LAMENTATION SHEPHSTER THREE VAST TWENTY",
+            &books,
+        );
+        assert_eq!(found.len(), 2);
+        assert_eq!(
+            (
+                found[0].book_number,
+                found[0].chapter_number,
+                found[0].verse_start
+            ),
+            (24, 5, Some(4))
+        );
+        assert_eq!(
+            (
+                found[1].book_number,
+                found[1].chapter_number,
+                found[1].verse_start
+            ),
+            (25, 3, Some(20))
+        );
+
+        let found = parse_references(
+            "JUBI CHAPTER ONE VAST TEN AND ELEVEN AT LEAST HIS CHAPTER TWELVE VAST ONE",
+            &books,
+        );
+        assert_eq!(found.len(), 2);
+        assert_eq!(
+            (
+                found[0].book_number,
+                found[0].chapter_number,
+                found[0].verse_start,
+                found[0].verse_end
+            ),
+            (18, 1, Some(10), Some(11))
+        );
+        assert_eq!(
+            (
+                found[1].book_number,
+                found[1].chapter_number,
+                found[1].verse_start
+            ),
+            (21, 12, Some(1))
         );
     }
 
@@ -757,3 +909,4 @@ mod tests {
         );
     }
 }
+

@@ -1,28 +1,40 @@
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { createReadStream, createWriteStream, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src-tauri', 'resources', 'speech-models')
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const root = path.join(projectRoot, 'src-tauri', 'resources', 'speech-models')
 const models = [
   { repo: 'csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17', revision: 'd42f2d9f7ca24806fb667456a18a9f1b60f70d16', name: 'encoder-epoch-99-avg-1.int8.onnx', minimumBytes: 42_000_000 },
   { repo: 'csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17', revision: 'd42f2d9f7ca24806fb667456a18a9f1b60f70d16', name: 'decoder-epoch-99-avg-1.onnx', minimumBytes: 530_000 },
   { repo: 'csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17', revision: 'd42f2d9f7ca24806fb667456a18a9f1b60f70d16', name: 'joiner-epoch-99-avg-1.int8.onnx', minimumBytes: 250_000 },
   { repo: 'csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17', revision: 'd42f2d9f7ca24806fb667456a18a9f1b60f70d16', name: 'tokens.txt', minimumBytes: 5_000 },
-  { repo: 'csukuangfj/sherpa-onnx-whisper-tiny', revision: '65176e2deb88badc814a94058666cadccc29b61c', name: 'tiny-encoder.int8.onnx', minimumBytes: 12_937_772, sha256: 'd24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434' },
-  { repo: 'csukuangfj/sherpa-onnx-whisper-tiny', revision: '65176e2deb88badc814a94058666cadccc29b61c', name: 'tiny-decoder.int8.onnx', minimumBytes: 89_855_401, sha256: 'd2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925' },
-  { repo: 'csukuangfj/sherpa-onnx-whisper-tiny', revision: '65176e2deb88badc814a94058666cadccc29b61c', name: 'tiny-tokens.txt', minimumBytes: 816_730, sha256: 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126' },
-  { repo: 'csukuangfj/sherpa-onnx-whisper-tiny.en', revision: 'd026532c022fa99fd789d6b32446a1df7b6bfc43', name: 'tiny.en-encoder.int8.onnx', minimumBytes: 12_937_772, sha256: '0ce578b827c94a961aacb8fa14b02f096504b337e5c94be37c36238cbe3e8bc6' },
-  { repo: 'csukuangfj/sherpa-onnx-whisper-tiny.en', revision: 'd026532c022fa99fd789d6b32446a1df7b6bfc43', name: 'tiny.en-decoder.int8.onnx', minimumBytes: 89_853_865, sha256: '06c0e6ff6348d427e51839219d1c886c18cfdf411e629e33f5e1679bff9c1527' },
-  { repo: 'csukuangfj/sherpa-onnx-whisper-tiny.en', revision: 'd026532c022fa99fd789d6b32446a1df7b6bfc43', name: 'tiny.en-tokens.txt', minimumBytes: 830_000, sha256: '306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930' },
 ]
 
 mkdirSync(root, { recursive: true })
 for (const model of models) await prepare(model)
+prepareQwen()
 console.log(`Offline speech models ready in ${root}`)
+
+function prepareQwen() {
+  const name = 'sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25'
+  const candidateRoot = path.join(projectRoot, 'speech-model-candidates', name)
+  const modelDir = path.join(candidateRoot, name)
+  const files = ['conv_frontend.onnx', 'encoder.int8.onnx', 'decoder.int8.onnx', 'tokenizer/vocab.json', 'tokenizer/merges.txt', 'tokenizer/tokenizer_config.json']
+  if (files.every((file) => existsSync(path.join(modelDir, file)))) return
+  const archive = path.join(projectRoot, `${name}.tar`, `${name}.tar`)
+  if (!existsSync(archive)) throw new Error(`Qwen3 ASR files are missing. Place the downloaded archive at ${archive}.`)
+  mkdirSync(candidateRoot, { recursive: true })
+  const entries = files.map((file) => `${name}/${file}`)
+  const result = spawnSync(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-xf', archive, '-C', candidateRoot, ...entries], { stdio: 'inherit' })
+  if (result.error || result.status !== 0 || !files.every((file) => existsSync(path.join(modelDir, file)))) {
+    throw result.error ?? new Error('Could not extract the Qwen3 ASR model archive.')
+  }
+}
 
 async function prepare({ repo, revision, name, minimumBytes, sha256 }) {
   const destination = path.join(root, name)
@@ -93,3 +105,4 @@ function fileSize(file) {
   try { return statSync(file).size }
   catch { return 0 }
 }
+

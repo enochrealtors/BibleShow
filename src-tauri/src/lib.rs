@@ -949,6 +949,66 @@ fn get_media_files(app: tauri::AppHandle, media_stream: tauri::State<'_, media_s
 }
 
 #[tauri::command]
+fn rename_media_file(app: tauri::AppHandle, media_id: String, filename: String) -> Result<MediaFileSummary, String> {
+    let filename = filename.trim();
+    if filename.is_empty() || filename.len() > 510 || filename.chars().any(|character| character.is_control() || character == '/' || character == '\\') || PathBuf::from(filename).file_name().and_then(|name| name.to_str()) != Some(filename) {
+        return Err("Enter a valid filename without a folder path.".into());
+    }
+    let db = open_library(&app)?;
+    let existing: Option<(String, String, String, String, i64)> = db.query_row(
+        "SELECT 'image',filename,local_path,mime_type,file_size FROM media_files WHERE id=?1 UNION ALL SELECT 'video',filename,local_path,mime_type,file_size FROM video_files WHERE id=?1 LIMIT 1",
+        [&media_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+    ).optional().map_err(db_error)?;
+    let Some((media_type, old_filename, local_path, mime_type, file_size)) = existing else {
+        return Err("This media file is no longer in the library.".into());
+    };
+    let old_path = PathBuf::from(&old_filename);
+    let new_path = PathBuf::from(filename);
+    let old_extension = old_path.extension().and_then(|extension| extension.to_str()).unwrap_or_default();
+    let new_extension = new_path.extension().and_then(|extension| extension.to_str()).unwrap_or_default();
+    if !old_extension.eq_ignore_ascii_case(new_extension) {
+        return Err("Keep the original file extension when renaming media.".into());
+    }
+    let table = if media_type == "image" { "media_files" } else { "video_files" };
+    db.execute(&format!("UPDATE {table} SET filename=?1 WHERE id=?2"), params![filename, media_id]).map_err(db_error)?;
+    Ok(MediaFileSummary { id: media_id, filename: filename.to_string(), media_type, mime_type, local_path, file_size: file_size.max(0) as u64, playback_url: None })
+}
+
+#[tauri::command]
+fn delete_media_file(app: tauri::AppHandle, media_id: String) -> Result<(), String> {
+    let mut db = open_library(&app)?;
+    let tx = db.transaction().map_err(db_error)?;
+    let existing: Option<(String, String)> = tx.query_row(
+        "SELECT 'image',local_path FROM media_files WHERE id=?1 UNION ALL SELECT 'video',local_path FROM video_files WHERE id=?1 LIMIT 1",
+        [&media_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional().map_err(db_error)?;
+    let Some((media_type, local_path)) = existing else {
+        return Err("This media file is no longer in the library.".into());
+    };
+    let media_root = app.path().app_data_dir().map_err(|error| format!("Could not locate BibleShow's media folder: {error}"))?.join("media");
+    let path = PathBuf::from(&local_path);
+    if path.parent() != Some(media_root.as_path()) {
+        return Err("The stored media path is outside BibleShow's media folder, so the file was kept.".into());
+    }
+    let used_by_presentation: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM presentation_items WHERE media_id=?1)", [&media_id], |row| row.get(0)).map_err(db_error)?;
+    if used_by_presentation {
+        return Err("This media is used in a saved presentation. Remove those saved slides before deleting the file.".into());
+    }
+    let table = if media_type == "image" { "media_files" } else { "video_files" };
+    if tx.execute(&format!("DELETE FROM {table} WHERE id=?1"), [&media_id]).map_err(db_error)? == 0 {
+        return Err("This media file is no longer in the library.".into());
+    }
+    tx.commit().map_err(db_error)?;
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Media was removed from the library, but its stored file could not be deleted: {error}")),
+    }
+}
+
+#[tauri::command]
 fn get_available_displays(app: tauri::AppHandle) -> Result<Vec<DisplaySummary>, String> {
     let monitors = app.available_monitors().map_err(|error| format!("Could not read connected displays: {error}"))?;
     let primary = app.primary_monitor().ok().flatten();
@@ -2227,6 +2287,8 @@ pub fn run() {
             speech_recognition::stop_bible_microphone,
             import_media_file,
             get_media_files,
+            rename_media_file,
+            delete_media_file,
             get_available_displays,
             connect_live_feed,
             stop_live_feed,
@@ -2252,3 +2314,4 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
 }
+

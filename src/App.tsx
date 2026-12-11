@@ -54,8 +54,21 @@ type SolidTheme = { kind: 'solid'; id: string; name: string; backgroundColor: st
 type MediaTheme = { kind: 'media'; id: string; name: string; mediaId: string; mediaType: 'image' | 'video'; mediaPath: string; playbackUrl?: string | null; textColor: string }
 type LiveTheme = { kind: 'live'; id: string; name: string; sourceId: string; liveStreamKind: 'camera' | 'video' | 'mjpeg' | 'youtube'; liveStreamUrl?: string; youtubeVideoId?: string; textColor: string }
 type PresentationTheme = SolidTheme | MediaTheme | LiveTheme
-type MessageAlert = { id: string; text: string; mode: 'static' | 'scrolling'; position: 'top' | 'middle' | 'bottom'; fontSize: number; textColor: string; backgroundColor: string; staticDurationSeconds: number; repeatCount: number | null }
-type SavedMessageAlert = { id: string; title: string; content: string }
+type SongThemeOverrides = Record<string, PresentationTheme>
+type BibleTextFit = 'shrink' | 'grow'
+type BibleTextLayout = { fontFamily: string; fontSize: number; color: string; bold: boolean; italic: boolean; align: 'left' | 'center' | 'right'; x: number; y: number; width: number; height: number; fit: BibleTextFit }
+type BibleTemplate = { id: string; name: string; backgroundMode: 'global' | 'color' | 'image'; backgroundColor: string; backgroundMediaId?: string; backgroundPath?: string; scripture: BibleTextLayout; reference: BibleTextLayout }
+type MessageAlertStyle = { mode: 'static' | 'scrolling'; position: 'top' | 'middle' | 'bottom'; fontSize: number; textColor: string; backgroundColor: string; staticDurationSeconds: number; repeatCount: number | null; bold: boolean; fontFamily: string }
+type MessageAlert = { id: string; text: string } & MessageAlertStyle
+type SavedMessageAlert = { id: string; title: string; content: string; settings?: MessageAlertStyle }
+const alertFontFamilies = [
+  { name: 'Arial', value: 'Arial, sans-serif' },
+  { name: 'Verdana', value: 'Verdana, sans-serif' },
+  { name: 'Georgia', value: 'Georgia, serif' },
+  { name: 'Trebuchet MS', value: 'Trebuchet MS, sans-serif' },
+  { name: 'Impact', value: 'Impact, sans-serif' },
+]
+const defaultMessageAlertStyle: MessageAlertStyle = { mode: 'static', position: 'bottom', fontSize: 2.7, textColor: '#ffffff', backgroundColor: '#852323', staticDurationSeconds: 10, repeatCount: 3, bold: true, fontFamily: 'Arial, sans-serif' }
 const builtInThemes: SolidTheme[] = [
   { kind: 'solid', id: 'classic', name: 'BibleShow Classic', backgroundColor: '#263a2e', textColor: '#fffef7' },
   { kind: 'solid', id: 'warm', name: 'Warm Parchment', backgroundColor: '#5b3f27', textColor: '#fff4dc' },
@@ -65,9 +78,15 @@ const builtInThemes: SolidTheme[] = [
   { kind: 'solid', id: 'ocean', name: 'Ocean', backgroundColor: '#064553', textColor: '#effbff' },
 ]
 const defaultTheme = builtInThemes[0]
+const bibleFontFamilies = ['Arial, sans-serif', 'Verdana, sans-serif', 'Georgia, serif', 'Trebuchet MS, sans-serif', 'Times New Roman, serif', 'Impact, sans-serif']
+const defaultBibleTemplate: BibleTemplate = {
+  id: 'bible-default', name: 'Bible Default', backgroundMode: 'global', backgroundColor: '#263a2e',
+  scripture: { fontFamily: 'Georgia, serif', fontSize: 54, color: '#fffef7', bold: false, italic: false, align: 'center', x: 50, y: 46, width: 86, height: 70, fit: 'shrink' },
+  reference: { fontFamily: 'Arial, sans-serif', fontSize: 24, color: '#d0ddcf', bold: true, italic: false, align: 'center', x: 50, y: 90, width: 90, height: 12, fit: 'shrink' },
+}
 type DisplayOverlay = { id: string; title: string; text: string; mode: 'static' | 'scrolling'; visible: boolean; locked: boolean }
 type CountdownFunction = { durationSeconds: number; remainingSeconds: number; endsAtMs: number | null; running: boolean; visible: boolean }
-type AudienceSnapshot = { slide: PresentationSlide | null; alert: MessageAlert | null; videoPlayback: VideoPlayback | null; theme: PresentationTheme; overlays: DisplayOverlay[]; countdown: CountdownFunction }
+type AudienceSnapshot = { slide: PresentationSlide | null; alert: MessageAlert | null; videoPlayback: VideoPlayback | null; theme: PresentationTheme; bibleTemplate: BibleTemplate; overlays: DisplayOverlay[]; countdown: CountdownFunction }
 type DisplaySummary = { index: number; id: string; name: string; x: number; y: number; width: number; height: number; isPrimary: boolean }
 type PendingProjectAction = { kind: 'leave' } | { kind: 'new' } | { kind: 'open'; id: number }
 type PresentationSummary = { id: number; title: string; updatedAt: string; slideCount: number }
@@ -76,24 +95,24 @@ type PowerPointSession = { fileId: string; slideCount: number; slideThumbnails: 
 type SavedPresentation = { id: number; title: string; slides: PresentationSlide[] }
 type LiveFeedInfo = { streamId: string; streamUrl: string }
 type AudioInput = { index: number; name: string; is_default: boolean }
-type SpeechTranscriptEvent = { text: string; final_segment: boolean; authoritative: boolean; engine: string; alternatives: string[] }
+type SpeechTranscriptEvent = { text: string; final_segment: boolean; authoritative: boolean; engine: string; alternatives: string[]; secondary_asr_status: 'pending' | 'not_used' | 'unavailable' | 'both_results' | 'deepgram_result' | 'groq_result' }
 type SpeechStatusEvent = { status: 'listening' | 'stopped' | 'error'; message: string | null }
-type DetectionRequest = { transcript: string; alternatives?: string[]; origin: 'manual' | 'microphone'; finalSegment: boolean }
-type BibleDetectionSettings = { detectWhileListening: boolean; directReferencesToLive: boolean; paraphrasesToLive: boolean; reviewThreshold: number; liveThreshold: number; speechEngine: 'streaming' | 'combined'; whisperLanguage: 'en' | 'auto' }
+type SpeechInputLevelEvent = { level: number }
+type DetectionRequest = { transcript: string; alternatives?: string[]; origin: 'manual' | 'microphone'; finalSegment: boolean; secondaryAsrStatus?: SpeechTranscriptEvent['secondary_asr_status'] }
+type BibleDetectionSettings = { detectWhileListening: boolean; directReferencesToLive: boolean; paraphrasesToLive: boolean; reviewThreshold: number; liveThreshold: number; speechEngine: 'streaming' | 'combined' | 'deepgram' | 'groq' }
 type CameraSignal = { sourceId: string; sender?: 'operator' | 'audience'; description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }
 
 function loadBibleDetectionSettings(): BibleDetectionSettings {
-  const defaults: BibleDetectionSettings = { detectWhileListening: true, directReferencesToLive: false, paraphrasesToLive: false, reviewThreshold: 70, liveThreshold: 90, speechEngine: 'combined', whisperLanguage: 'en' }
+  const defaults: BibleDetectionSettings = { detectWhileListening: true, directReferencesToLive: true, paraphrasesToLive: false, reviewThreshold: 70, liveThreshold: 90, speechEngine: 'combined' }
   try {
-    const saved = JSON.parse(localStorage.getItem('bibleshow-bible-detection-settings') ?? 'null') as Partial<BibleDetectionSettings> | null
+    const saved = JSON.parse(localStorage.getItem('bibleshow-bible-detection-settings') ?? 'null') as (Partial<BibleDetectionSettings> & { version?: number }) | null
     return saved ? {
       detectWhileListening: typeof saved.detectWhileListening === 'boolean' ? saved.detectWhileListening : defaults.detectWhileListening,
-      directReferencesToLive: typeof saved.directReferencesToLive === 'boolean' ? saved.directReferencesToLive : defaults.directReferencesToLive,
+      directReferencesToLive: saved.version === 2 && typeof saved.directReferencesToLive === 'boolean' ? saved.directReferencesToLive : defaults.directReferencesToLive,
       paraphrasesToLive: false,
       reviewThreshold: Number.isFinite(saved.reviewThreshold) ? Math.max(50, Math.min(95, saved.reviewThreshold!)) : defaults.reviewThreshold,
       liveThreshold: Number.isFinite(saved.liveThreshold) ? Math.max(70, Math.min(100, saved.liveThreshold!)) : defaults.liveThreshold,
-      speechEngine: saved.speechEngine === 'streaming' ? 'streaming' : defaults.speechEngine,
-      whisperLanguage: saved.whisperLanguage === 'auto' ? 'auto' : defaults.whisperLanguage,
+      speechEngine: saved.speechEngine === 'streaming' || saved.speechEngine === 'deepgram' || saved.speechEngine === 'groq' ? saved.speechEngine : defaults.speechEngine,
     } : defaults
   } catch { return defaults }
 }
@@ -124,6 +143,14 @@ const presentationFeedLabels: Record<PresentationFeed, string> = {
 
 function persistedSlides(slides: readonly PresentationSlide[]) {
   return slides.map(({ sourceId, title, subtitle, reference, kind, bookNumber, chapterNumber, verseNumber, translationId, songId, sectionIndex, mediaId, presentationFileId, documentPage, bodyOverride }) => ({ sourceId, title, subtitle, reference, kind, bookNumber, chapterNumber, verseNumber, translationId, songId, sectionIndex, mediaId, presentationFileId, documentPage, bodyOverride: bodyOverride ?? undefined }))
+}
+
+function protectedMediaIds(sequence: readonly PresentationSlide[], preview: PresentationSlide | null, live: PresentationSlide | null, theme: PresentationTheme, songThemes: SongThemeOverrides = {}, bibleTemplates: readonly BibleTemplate[] = []) {
+  return new Set([...sequence.map((slide) => slide.mediaId), preview?.mediaId, live?.mediaId, theme.kind === 'media' ? theme.mediaId : undefined, ...Object.values(songThemes).map((item) => item.kind === 'media' ? item.mediaId : undefined), ...bibleTemplates.map((item) => item.backgroundMode === 'image' ? item.backgroundMediaId : undefined)].filter((id): id is string => Boolean(id)))
+}
+
+function themeForSlide(slide: PresentationSlide | null, theme: PresentationTheme, songThemes: SongThemeOverrides): PresentationTheme {
+  return slide?.kind === 'lyrics' && slide.songId ? songThemes[slide.songId] ?? theme : theme
 }
 
 function displayBody(slide: PresentationSlide) { return slide.bodyOverride ?? slide.body }
@@ -164,6 +191,96 @@ function loadCustomThemes(): SolidTheme[] {
   } catch { return [] }
 }
 
+function loadMediaThemeTextColors(): Record<string, string> {
+  try {
+    const value = JSON.parse(localStorage.getItem('bibleshow-media-theme-text-colors') ?? '{}') as unknown
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[0] === 'string' && validThemeColor(entry[1])))
+  } catch { return {} }
+}
+
+function loadSongThemeOverrides(): SongThemeOverrides {
+  try {
+    const value = JSON.parse(localStorage.getItem('bibleshow-song-theme-overrides') ?? '{}') as unknown
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+    return Object.fromEntries(Object.entries(value).flatMap(([songId, rawTheme]) => {
+      const normalized = normalizePresentationTheme(rawTheme)
+      return songId && normalized ? [[songId, normalized]] : []
+    }))
+  } catch { return {} }
+}
+
+function normalizeBibleTextLayout(value: unknown, fallback: BibleTextLayout): BibleTextLayout {
+  if (!value || typeof value !== 'object') return fallback
+  const item = value as Partial<BibleTextLayout>
+  const number = (candidate: unknown, defaultValue: number, minimum: number, maximum: number) => Number.isFinite(candidate) ? Math.max(minimum, Math.min(maximum, Number(candidate))) : defaultValue
+  return {
+    fontFamily: typeof item.fontFamily === 'string' && bibleFontFamilies.includes(item.fontFamily) ? item.fontFamily : fallback.fontFamily,
+    fontSize: number(item.fontSize, fallback.fontSize, 12, 140),
+    color: validThemeColor(item.color) ? item.color : fallback.color,
+    bold: typeof item.bold === 'boolean' ? item.bold : fallback.bold,
+    italic: typeof item.italic === 'boolean' ? item.italic : fallback.italic,
+    align: item.align === 'left' || item.align === 'right' || item.align === 'center' ? item.align : fallback.align,
+    x: number(item.x, fallback.x, 0, 100), y: number(item.y, fallback.y, 0, 100),
+    width: number(item.width, fallback.width, 20, 100), height: number(item.height, fallback.height, 10, 100),
+    fit: item.fit === 'grow' ? 'grow' : 'shrink',
+  }
+}
+
+function normalizeBibleTemplate(value: unknown): BibleTemplate | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Partial<BibleTemplate>
+  if (typeof item.id !== 'string' || typeof item.name !== 'string' || !item.name.trim()) return null
+  return {
+    id: item.id, name: item.name.trim().slice(0, 48),
+    backgroundMode: item.backgroundMode === 'color' || item.backgroundMode === 'image' ? item.backgroundMode : 'global',
+    backgroundColor: validThemeColor(item.backgroundColor) ? item.backgroundColor : defaultBibleTemplate.backgroundColor,
+    ...(typeof item.backgroundMediaId === 'string' ? { backgroundMediaId: item.backgroundMediaId } : {}),
+    ...(typeof item.backgroundPath === 'string' ? { backgroundPath: item.backgroundPath } : {}),
+    scripture: normalizeBibleTextLayout(item.scripture, defaultBibleTemplate.scripture),
+    reference: normalizeBibleTextLayout(item.reference, defaultBibleTemplate.reference),
+  }
+}
+
+function loadBibleTemplates(): BibleTemplate[] {
+  try {
+    const value = JSON.parse(localStorage.getItem('bibleshow-bible-templates') ?? '[]') as unknown
+    const loaded = Array.isArray(value) ? value.map(normalizeBibleTemplate).filter((item): item is BibleTemplate => item !== null) : []
+    const unique = [...new Map(loaded.map((item) => [item.id, item])).values()]
+    return [unique.find((item) => item.id === defaultBibleTemplate.id) ?? defaultBibleTemplate, ...unique.filter((item) => item.id !== defaultBibleTemplate.id)]
+  } catch { return [defaultBibleTemplate] }
+}
+
+function loadSelectedBibleTemplateId() {
+  try { return localStorage.getItem('bibleshow-bible-template-id') || defaultBibleTemplate.id }
+  catch { return defaultBibleTemplate.id }
+}
+
+type ResourceMenuAction = { label: string; onSelect: () => void; danger?: boolean; disabled?: boolean }
+
+function ResourceContextMenu({ title, x, y, actions, onDismiss }: { title: string; x: number; y: number; actions: ResourceMenuAction[]; onDismiss: () => void }) {
+  const menuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => { if (!menuRef.current?.contains(event.target as Node)) onDismiss() }
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onDismiss() }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => { window.removeEventListener('pointerdown', onPointerDown); window.removeEventListener('keydown', onKeyDown) }
+  }, [onDismiss])
+  return <div ref={menuRef} className="resource-context-menu" role="menu" style={{ left: Math.max(8, Math.min(x, window.innerWidth - 230)), top: Math.max(8, Math.min(y, window.innerHeight - Math.max(120, actions.length * 34 + 46))) }} onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.preventDefault()}>
+    <strong>{title}</strong>{actions.map((action) => <button key={action.label} role="menuitem" disabled={action.disabled} className={action.danger ? 'danger' : ''} onClick={() => { onDismiss(); action.onSelect() }}>{action.label}</button>)}
+  </div>
+}
+
+function MediaResourceEditDialog({ file, initialTextColor, allowTextColor = true, onClose, onSave }: { file: MediaFile; initialTextColor: string; allowTextColor?: boolean; onClose: () => void; onSave: (filename: string, textColor: string) => void }) {
+  const [filename, setFilename] = useState(file.filename)
+  const [textColor, setTextColor] = useState(initialTextColor)
+  const extension = `.${file.filename.split('.').pop() ?? ''}`
+  return <div className="project-change-backdrop lyrics-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><form className="project-change-dialog media-resource-editor" role="dialog" aria-modal="true" aria-labelledby="media-resource-edit-title" onSubmit={(event) => { event.preventDefault(); onSave(filename.trim(), textColor) }}>
+    <h2 id="media-resource-edit-title">{allowTextColor ? `Edit ${file.mediaType} theme` : `Rename ${file.mediaType}`}</h2><label>Display name<input autoFocus value={filename} maxLength={255} onChange={(event) => setFilename(event.target.value)} required /></label><small>Keep the original {extension} file extension.</small>{allowTextColor && <label>Scripture and lyric text color<input type="color" value={textColor} onChange={(event) => setTextColor(event.target.value)} /></label>}<div><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="save-presentation-button" disabled={!filename.trim()}>Save changes</button></div>
+  </form></div>
+}
+
 function persistableTheme(theme: PresentationTheme): PresentationTheme | Omit<LiveTheme, 'liveStreamUrl' | 'youtubeVideoId'> {
   if (theme.kind === 'live') return { kind: 'live', id: theme.id, name: theme.name, sourceId: theme.sourceId, liveStreamKind: theme.liveStreamKind, textColor: theme.textColor }
   if (theme.kind === 'media') return { ...theme, playbackUrl: undefined }
@@ -182,13 +299,28 @@ function loadSavedMessageAlerts(): SavedMessageAlert[] {
   try {
     const value = JSON.parse(localStorage.getItem('bibleshow-saved-message-alerts') ?? '[]') as unknown
     if (!Array.isArray(value)) return []
-    return value.filter((item): item is SavedMessageAlert => item && typeof item.id === 'string' && typeof item.title === 'string' && typeof item.content === 'string')
+    return value.filter((item): item is SavedMessageAlert => item && typeof item.id === 'string' && typeof item.title === 'string' && typeof item.content === 'string').map((item) => ({ ...item, settings: normalizeMessageAlertStyle(item.settings) }))
   } catch { return [] }
+}
+
+function normalizeMessageAlertStyle(value: unknown): MessageAlertStyle {
+  const style = value && typeof value === 'object' ? value as Partial<MessageAlertStyle> : {}
+  return {
+    mode: style.mode === 'scrolling' ? 'scrolling' : 'static',
+    position: style.position === 'top' || style.position === 'middle' ? style.position : 'bottom',
+    fontSize: Number.isFinite(style.fontSize) ? Math.max(1.8, Math.min(6, style.fontSize!)) : defaultMessageAlertStyle.fontSize,
+    textColor: validThemeColor(style.textColor) ? style.textColor : defaultMessageAlertStyle.textColor,
+    backgroundColor: validThemeColor(style.backgroundColor) ? style.backgroundColor : defaultMessageAlertStyle.backgroundColor,
+    staticDurationSeconds: Number.isFinite(style.staticDurationSeconds) ? Math.max(1, Math.min(600, style.staticDurationSeconds!)) : defaultMessageAlertStyle.staticDurationSeconds,
+    repeatCount: style.repeatCount === null ? null : Number.isFinite(style.repeatCount) ? Math.max(1, Math.min(100, style.repeatCount!)) : defaultMessageAlertStyle.repeatCount,
+    bold: typeof style.bold === 'boolean' ? style.bold : defaultMessageAlertStyle.bold,
+    fontFamily: alertFontFamilies.some((font) => font.value === style.fontFamily) ? style.fontFamily! : defaultMessageAlertStyle.fontFamily,
+  }
 }
 
 function messageAlertStyle(alert: MessageAlert, operator = false): CSSProperties {
   const placement: CSSProperties = alert.position === 'top' ? { top: '2%', bottom: 'auto' } : alert.position === 'middle' ? { top: '50%', bottom: 'auto', transform: 'translateY(-50%)' } : { bottom: '0', top: 'auto' }
-  return { ...placement, color: alert.textColor, backgroundColor: alert.backgroundColor, fontSize: operator ? `clamp(8px, ${alert.fontSize * 0.45}vw, 24px)` : `clamp(18px, ${alert.fontSize}vw, 84px)`, '--alert-repeat-count': alert.repeatCount ?? 'infinite' } as CSSProperties
+  return { ...placement, color: alert.textColor, backgroundColor: alert.backgroundColor, fontFamily: alert.fontFamily, fontWeight: alert.bold ? 750 : 500, fontSize: operator ? `clamp(8px, ${alert.fontSize * 0.45}vw, 24px)` : `clamp(18px, ${alert.fontSize}vw, 84px)`, '--alert-repeat-count': alert.repeatCount ?? 'infinite' } as CSSProperties
 }
 
 function projectSnapshot(title: string, slides: readonly PresentationSlide[]) {
@@ -510,6 +642,7 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
   const [paneSizes, setPaneSizes] = useState({ left: 250, right: 245, centerTop: 320 })
   const [toolbarPanel, setToolbarPanel] = useState<string | null>(null)
   const [selectedSongIds, setSelectedSongIds] = useState<string[]>([])
+  const [selectedSongForTheme, setSelectedSongForTheme] = useState<SongSummary | null>(null)
   const [songEditorRequest, setSongEditorRequest] = useState<{ songId: string | null; request: number } | null>(null)
   const [songExportRequest, setSongExportRequest] = useState<{ songIds: string[]; request: number } | null>(null)
   const [lyricsImportRequest, setLyricsImportRequest] = useState(0)
@@ -529,9 +662,13 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
   const [detectionBusy, setDetectionBusy] = useState(false)
   const [audioInputs, setAudioInputs] = useState<AudioInput[]>([])
   const [selectedAudioInput, setSelectedAudioInput] = useState('')
-  const [speechStatus, setSpeechStatus] = useState<SpeechStatusEvent['status']>('stopped')
+  const [speechStatus, setSpeechStatus] = useState<SpeechStatusEvent['status'] | 'starting'>('stopped')
   const [speechMessage, setSpeechMessage] = useState('')
   const [speechInterim, setSpeechInterim] = useState('')
+  const [speechInputLevel, setSpeechInputLevel] = useState(0)
+  const [deepgramApiKey, setDeepgramApiKey] = useState('')
+  const [groqApiKey, setGroqApiKey] = useState('')
+  const [lastSpeechRecognition, setLastSpeechRecognition] = useState<{ engine: string; text: string; alternative: string } | null>(null)
   const [detectionSettings, setDetectionSettings] = useState(loadBibleDetectionSettings)
   const detectionSettingsRef = useRef(detectionSettings)
   const detectionTranscriptRef = useRef('')
@@ -549,16 +686,20 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
   const [alertFontSize, setAlertFontSize] = useState(2.7)
   const [alertTextColor, setAlertTextColor] = useState('#ffffff')
   const [alertBackgroundColor, setAlertBackgroundColor] = useState('#852323')
+  const [alertBold, setAlertBold] = useState(true)
+  const [alertFontFamily, setAlertFontFamily] = useState(defaultMessageAlertStyle.fontFamily)
   const [alertStaticDuration, setAlertStaticDuration] = useState(10)
   const [alertRepeatCount, setAlertRepeatCount] = useState(3)
   const [alertRepeatForever, setAlertRepeatForever] = useState(false)
   const [savedAlerts, setSavedAlerts] = useState<SavedMessageAlert[]>(loadSavedMessageAlerts)
+  const [editingSavedAlertId, setEditingSavedAlertId] = useState<string | null>(null)
 
   useEffect(() => {
     if (!isTauri()) return
     let active = true
     const cleanup: (() => void)[] = []
     void listen<SpeechTranscriptEvent>('bible-speech-transcript', (event) => {
+      if (event.payload.authoritative) setLastSpeechRecognition({ engine: event.payload.engine, text: event.payload.text, alternative: event.payload.alternatives[0] ?? '' })
       if (!event.payload.authoritative) {
         setSpeechInterim(event.payload.text)
         if (detectionSettingsRef.current.detectWhileListening) {
@@ -572,25 +713,36 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
       }
       if (speechAnalysisTimerRef.current) clearTimeout(speechAnalysisTimerRef.current)
       setSpeechInterim('')
-      const next = `${completedSpeechTranscriptRef.current.trim()} ${event.payload.text}`.trim().slice(-700)
+      const completedBeforeSegment = completedSpeechTranscriptRef.current.trim()
+      const next = `${completedBeforeSegment} ${event.payload.text}`.trim().slice(-700)
       const alternatives = event.payload.alternatives
-        .map((text) => `${completedSpeechTranscriptRef.current.trim()} ${text}`.trim().slice(-700))
+        .map((text) => `${completedBeforeSegment} ${text}`.trim().slice(-700))
         .filter((text) => text && text !== next)
       completedSpeechTranscriptRef.current = next
       detectionTranscriptRef.current = event.payload.text
       setDetectionTranscript(event.payload.text)
-      if (detectionSettingsRef.current.detectWhileListening) analyzeBibleTranscriptRef.current({ transcript: next, alternatives, origin: 'microphone', finalSegment: true })
+      if (detectionSettingsRef.current.detectWhileListening) analyzeBibleTranscriptRef.current({ transcript: next, alternatives, origin: 'microphone', finalSegment: true, secondaryAsrStatus: event.payload.secondary_asr_status })
+    }).then((unlisten) => { if (active) cleanup.push(unlisten); else unlisten() })
+    void listen<SpeechInputLevelEvent>('bible-speech-input-level', (event) => {
+      setSpeechInputLevel(Math.max(0, Math.min(1, event.payload.level)))
     }).then((unlisten) => { if (active) cleanup.push(unlisten); else unlisten() })
     void listen<SpeechStatusEvent>('bible-speech-status', (event) => {
       setSpeechStatus(event.payload.status)
       setSpeechMessage(event.payload.message ?? '')
-      if (event.payload.status !== 'listening') setSpeechInterim('')
+      if (event.payload.status !== 'listening') {
+        setSpeechInterim('')
+        setSpeechInputLevel(0)
+      }
     }).then((unlisten) => { if (active) cleanup.push(unlisten); else unlisten() })
     return () => { active = false; cleanup.forEach((unlisten) => unlisten()) }
   }, [])
   const [alertLibrarySearch, setAlertLibrarySearch] = useState('')
+  const [alertSearchField, setAlertSearchField] = useState<'both' | 'title' | 'content'>('both')
   const [activeAlert, setActiveAlert] = useState<MessageAlert | null>(null)
   const [presentationTheme, setPresentationTheme] = useState<PresentationTheme>(loadPresentationTheme)
+  const [songThemeOverrides, setSongThemeOverrides] = useState<SongThemeOverrides>(loadSongThemeOverrides)
+  const [bibleTemplates, setBibleTemplates] = useState<BibleTemplate[]>(loadBibleTemplates)
+  const [selectedBibleTemplateId, setSelectedBibleTemplateId] = useState(loadSelectedBibleTemplateId)
   const [powerpointSession, setPowerPointSession] = useState<PowerPointSession | null>(null)
 
   const refreshDisplays = useCallback(async () => {
@@ -609,23 +761,52 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
     finally { displayRefreshInFlight.current = false }
   }, [])
 
+  function currentAlertStyle(): MessageAlertStyle {
+    return { mode: alertMode, position: alertPosition, fontSize: alertFontSize, textColor: alertTextColor, backgroundColor: alertBackgroundColor, staticDurationSeconds: alertStaticDuration, repeatCount: alertMode === 'scrolling' ? alertRepeatForever ? null : alertRepeatCount : null, bold: alertBold, fontFamily: alertFontFamily }
+  }
+
+  function applyAlertStyle(style?: MessageAlertStyle) {
+    const settings = normalizeMessageAlertStyle(style)
+    setAlertMode(settings.mode)
+    setAlertPosition(settings.position)
+    setAlertFontSize(settings.fontSize)
+    setAlertTextColor(settings.textColor)
+    setAlertBackgroundColor(settings.backgroundColor)
+    setAlertStaticDuration(settings.staticDurationSeconds)
+    setAlertRepeatCount(settings.repeatCount ?? defaultMessageAlertStyle.repeatCount!)
+    setAlertRepeatForever(settings.repeatCount === null && settings.mode === 'scrolling')
+    setAlertBold(settings.bold)
+    setAlertFontFamily(settings.fontFamily)
+  }
+
   function showAlert() {
     const text = alertDraft.trim()
     if (!text) return
-    setActiveAlert({ id: crypto.randomUUID(), text, mode: alertMode, position: alertPosition, fontSize: alertFontSize, textColor: alertTextColor, backgroundColor: alertBackgroundColor, staticDurationSeconds: alertStaticDuration, repeatCount: alertMode === 'scrolling' ? alertRepeatForever ? null : alertRepeatCount : null })
+    setActiveAlert({ id: crypto.randomUUID(), text, ...currentAlertStyle() })
   }
 
   function saveAlertToLibrary() {
     const title = alertTitleDraft.trim()
     const content = alertDraft.trim()
     if (!title || !content) return
-    const id = savedAlerts.find((item) => item.title.toLocaleLowerCase() === title.toLocaleLowerCase())?.id ?? crypto.randomUUID()
-    setSavedAlerts((items) => [...items.filter((item) => item.id !== id), { id, title, content }])
+    const id = editingSavedAlertId ?? crypto.randomUUID()
+    const saved = { id, title, content, settings: currentAlertStyle() }
+    setSavedAlerts((items) => editingSavedAlertId ? items.map((item) => item.id === id ? saved : item) : [...items, saved])
+    setEditingSavedAlertId(null)
   }
 
-  function loadAlertFromLibrary(alert: SavedMessageAlert) {
+  function loadAlertFromLibrary(alert: SavedMessageAlert, edit = false) {
     setAlertTitleDraft(alert.title)
     setAlertDraft(alert.content)
+    applyAlertStyle(alert.settings)
+    setEditingSavedAlertId(edit ? alert.id : null)
+  }
+
+  function matchesSavedAlertSearch(alert: SavedMessageAlert) {
+    const query = alertLibrarySearch.trim().toLowerCase()
+    if (!query) return true
+    const searchable = alertSearchField === 'title' ? alert.title : alertSearchField === 'content' ? alert.content : `${alert.title} ${alert.content}`
+    return searchable.toLowerCase().includes(query)
   }
 
   function refreshImportedResources() {
@@ -721,8 +902,9 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
   const [countdown, setCountdown] = useState<CountdownFunction>({ durationSeconds: 300, remainingSeconds: 300, endsAtMs: null, running: false, visible: false })
   const liveSequenceIndex = livePosition ?? (liveSlide ? sequence.findIndex((item) => item.sourceId === liveSlide.sourceId) : -1)
   const nextSlide = liveSequenceIndex >= 0 ? sequence[liveSequenceIndex + 1] ?? null : sequence[0] ?? null
+  const selectedBibleTemplate = bibleTemplates.find((item) => item.id === selectedBibleTemplateId) ?? bibleTemplates[0] ?? defaultBibleTemplate
   const hasUnsavedProjectChanges = projectSnapshot(presentationTitle, sequence) !== savedProjectSnapshot
-  const audienceSnapshot = useRef<AudienceSnapshot>({ slide: null, alert: null, videoPlayback: null, theme: defaultTheme, overlays: [], countdown: { durationSeconds: 300, remainingSeconds: 300, endsAtMs: null, running: false, visible: false } })
+  const audienceSnapshot = useRef<AudienceSnapshot>({ slide: null, alert: null, videoPlayback: null, theme: defaultTheme, bibleTemplate: defaultBibleTemplate, overlays: [], countdown: { durationSeconds: 300, remainingSeconds: 300, endsAtMs: null, running: false, visible: false } })
   const previewPlaybackRef = useRef<VideoPlayback | null>(null)
   const previewSlideRef = useRef<PresentationSlide | null>(null)
   const playbackCommandId = useRef(0)
@@ -732,9 +914,9 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
   useEffect(() => {
     previewPlaybackRef.current = previewPlayback
     previewSlideRef.current = previewSlide
-    audienceSnapshot.current = { slide: liveSlide, alert: activeAlert, videoPlayback: livePlayback, theme: presentationTheme, overlays, countdown }
+    audienceSnapshot.current = { slide: liveSlide, alert: activeAlert, videoPlayback: livePlayback, theme: themeForSlide(liveSlide, presentationTheme, songThemeOverrides), bibleTemplate: selectedBibleTemplate, overlays, countdown }
     activeLiveFeedId.current = liveFeedSlide?.sourceId ?? null
-  }, [previewPlayback, previewSlide, liveSlide, activeAlert, livePlayback, liveFeedSlide, presentationTheme, overlays, countdown])
+  }, [previewPlayback, previewSlide, liveSlide, activeAlert, livePlayback, liveFeedSlide, presentationTheme, songThemeOverrides, selectedBibleTemplate, overlays, countdown])
 
   useEffect(() => {
     try {
@@ -742,6 +924,25 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
       else localStorage.setItem('bibleshow-presentation-theme', JSON.stringify(persistableTheme(presentationTheme)))
     } catch { /* Theme remains available for this session. */ }
   }, [presentationTheme])
+
+  useEffect(() => {
+    try {
+      const saved = Object.fromEntries(Object.entries(songThemeOverrides).filter(([, theme]) => theme.kind !== 'live').map(([songId, theme]) => [songId, persistableTheme(theme)]))
+      localStorage.setItem('bibleshow-song-theme-overrides', JSON.stringify(saved))
+    } catch { setPersistenceMessage('Could not save song theme settings on this device.') }
+  }, [songThemeOverrides])
+
+  useEffect(() => {
+    try { localStorage.setItem('bibleshow-bible-templates', JSON.stringify(bibleTemplates)) }
+    catch { setPersistenceMessage('Could not save Bible templates on this device.') }
+  }, [bibleTemplates])
+  useEffect(() => {
+    try { localStorage.setItem('bibleshow-bible-template-id', selectedBibleTemplateId) }
+    catch { setPersistenceMessage('Could not save the selected Bible template on this device.') }
+  }, [selectedBibleTemplateId])
+  useEffect(() => {
+    if (!bibleTemplates.some((item) => item.id === selectedBibleTemplateId)) setSelectedBibleTemplateId(bibleTemplates[0]?.id ?? defaultBibleTemplate.id)
+  }, [bibleTemplates, selectedBibleTemplateId])
 
   useEffect(() => {
     if (presentationTheme.kind === 'live' && liveFeedSlide?.sourceId !== presentationTheme.sourceId) setPresentationTheme(defaultTheme)
@@ -848,7 +1049,7 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
 
   useEffect(() => {
     if (isTauri()) void emit('bibleshow-live-update', audienceSnapshot.current)
-  }, [liveSlide, livePlayback, activeAlert, presentationTheme, overlays, countdown])
+  }, [liveSlide, livePlayback, activeAlert, presentationTheme, songThemeOverrides, selectedBibleTemplate, overlays, countdown])
 
   useEffect(() => {
     if (!isTauri()) return
@@ -1198,24 +1399,34 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
     }))
   }
 
-  async function refreshAudioInputs() {
+  const refreshAudioInputs = useCallback(async () => {
     try {
       const inputs = await invoke<AudioInput[]>('list_audio_inputs')
       setAudioInputs(inputs)
-      if (!selectedAudioInput) {
-        const defaultInput = inputs.find((input) => input.is_default)
-        if (defaultInput) setSelectedAudioInput(String(defaultInput.index))
-      }
+      const preferredInput = inputs.find((input) => input.is_default) ?? inputs[0]
+      setSelectedAudioInput((current) => !current || !inputs.some((input) => String(input.index) === current)
+        ? preferredInput ? String(preferredInput.index) : ''
+        : current)
       setSpeechMessage(inputs.length ? `${inputs.length} microphone input${inputs.length === 1 ? '' : 's'} available.` : 'No microphone inputs found.')
     } catch (error) { setSpeechMessage(String(error)) }
-  }
+  }, [])
+
+  useEffect(() => { void refreshAudioInputs() }, [refreshAudioInputs])
 
   async function startBibleMicrophone() {
+    setLastSpeechRecognition(null)
+    setSpeechStatus('starting')
+    const engine = detectionSettingsRef.current.speechEngine
+    setSpeechMessage(engine === 'deepgram' ? 'Opening the microphone and connecting to Deepgram…' : engine === 'groq' ? 'Opening the microphone and connecting to Groq Whisper…' : 'Opening the selected microphone and starting offline recognition…')
+    setSpeechInputLevel(0)
     try {
-      const inputs = audioInputs.length ? audioInputs : await invoke<AudioInput[]>('list_audio_inputs')
+      const inputs = await invoke<AudioInput[]>('list_audio_inputs')
       setAudioInputs(inputs)
-      if (!inputs.length) throw new Error('No microphone inputs found.')
-      const deviceIndex = selectedAudioInput ? Number(selectedAudioInput) : null
+      const selectedInput = inputs.find((input) => String(input.index) === selectedAudioInput)
+        ?? inputs.find((input) => input.is_default)
+        ?? inputs[0]
+      if (!selectedInput) throw new Error('No microphone inputs found. Connect or enable a microphone, then refresh the list.')
+      setSelectedAudioInput(String(selectedInput.index))
       if (speechAnalysisTimerRef.current) clearTimeout(speechAnalysisTimerRef.current)
       completedSpeechTranscriptRef.current = ''
       detectionTranscriptRef.current = ''
@@ -1223,8 +1434,7 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
       liveDetectionIdsRef.current.clear()
       setDetectionTranscript('')
       setDetectedReferences([])
-      await invoke('start_bible_microphone', { deviceIndex, engine: detectionSettingsRef.current.speechEngine, language: detectionSettingsRef.current.whisperLanguage })
-      setSpeechMessage('Starting offline speech recognition…')
+      await invoke('start_bible_microphone', { deviceIndex: selectedInput.index, engine, apiKey: engine === 'deepgram' ? deepgramApiKey : null, groqApiKey: engine === 'groq' ? groqApiKey : null })
     } catch (error) { setSpeechStatus('error'); setSpeechMessage(String(error)) }
   }
 
@@ -1255,23 +1465,33 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
         for (const reference of agreedReferences) if (!variantSet.has(reference)) agreedReferences.delete(reference)
       }
       const results = [...new Map([...quotations, ...references].map((candidate) => [candidate.reference, candidate])).values()]
-      if (request.origin === 'manual' || results.length) setDetectedReferences(results)
+      if (request.origin === 'manual' || results.length || request.finalSegment) setDetectedReferences(results)
       const failedVariants = variants.filter(({ referenceResult, quoteResult }) => referenceResult.status === 'rejected' && quoteResult.status === 'rejected')
       if (failedVariants.length === variants.length) {
         const firstFailure = failedVariants[0].referenceResult
         throw firstFailure.status === 'rejected' ? firstFailure.reason : new Error('Bible matching is unavailable.')
       }
       const searchWarning = variants.some(({ quoteResult }) => quoteResult.status === 'rejected') ? ' Some wording searches were unavailable.' : ''
+      if (request.origin === 'microphone' && !request.finalSegment && results.length) {
+        setDetectionMessage(references[0]
+          ? `Possible reference: ${references[0].reference}. Confirming the final transcript before Live.`
+          : `Possible quoted passage: ${quotations[0].reference}. It will be staged in Preview for review.`)
+      }
       if (request.origin === 'microphone' && detectionSettingsRef.current.detectWhileListening && results.length) {
         const settings = detectionSettingsRef.current
         const routeId = (candidate: DetectedBibleReference) => `${candidate.detectionMethod ?? 'reference'}:${candidate.reference}`
         const liveSlides: PresentationSlide[] = []
         const previewSlides: PresentationSlide[] = []
+        // Combined mode requires agreement. Online modes may use their own result, but never a local-only fallback.
+        const secondaryAsrReady = settings.speechEngine === 'streaming'
+          || (settings.speechEngine === 'combined' && request.secondaryAsrStatus === 'both_results')
+          || (settings.speechEngine === 'deepgram' && ['both_results', 'deepgram_result'].includes(request.secondaryAsrStatus ?? ''))
+          || (settings.speechEngine === 'groq' && ['both_results', 'groq_result'].includes(request.secondaryAsrStatus ?? ''))
         for (const candidate of references) {
           const id = routeId(candidate)
           if (liveDetectionIdsRef.current.has(id)) continue
           const isBoundedPassage = candidate.reference.includes(':')
-          if (request.finalSegment && settings.directReferencesToLive && isBoundedPassage && agreedReferences.has(candidate.reference)) {
+          if (request.finalSegment && settings.directReferencesToLive && secondaryAsrReady && isBoundedPassage && agreedReferences.has(candidate.reference)) {
             liveDetectionIdsRef.current.add(id)
             liveSlides.push(...slidesForDetectedReference(candidate))
           } else if (request.finalSegment && !previewedDetectionIdsRef.current.has(id)) {
@@ -1344,7 +1564,7 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
   useEffect(() => { analyzeBibleTranscriptRef.current = enqueueBibleTranscript }, [detectionTranscript, detectionSettings])
   useEffect(() => {
     detectionSettingsRef.current = detectionSettings
-    try { localStorage.setItem('bibleshow-bible-detection-settings', JSON.stringify(detectionSettings)) } catch { /* Settings remain available for this session. */ }
+    try { localStorage.setItem('bibleshow-bible-detection-settings', JSON.stringify({ ...detectionSettings, version: 2 })) } catch { /* Settings remain available for this session. */ }
   }, [detectionSettings])
   useEffect(() => { detectionTranscriptRef.current = detectionTranscript }, [detectionTranscript])
 
@@ -1577,14 +1797,14 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
         <main className="operator-center">
           <section className="operator-display-area">
             <div className="operator-monitors">
-              <MonitorPanel type="preview" slide={previewSlide} theme={presentationTheme} cameraStream={cameraStream} playback={previewPlayback} delayLiveVideo={delayLiveVideo} onDelayLiveVideoChange={setDelayLiveVideo} onPlaybackCommand={(sourceId, patch) => changeVideoPlayback('preview', sourceId, patch)} onPlaybackTime={(sourceId, currentTime, duration) => handleVideoTime('preview', sourceId, currentTime, duration)} onPrevious={() => movePreview(-1)} onNext={() => movePreview(1)} canNavigate={sequence.length > 0 || (previewSlide?.kind === 'pdf' && previewPosition === null && (previewSlide.pageCount ?? 0) > 1)} onAction={() => previewSlide && sendLive(previewSlide, previewPosition)} />
-              <MonitorPanel type="live" slide={liveDisplayOpen ? liveSlide : null} nextSlide={liveDisplayOpen ? nextSlide : null} theme={presentationTheme} overlays={liveDisplayOpen ? overlays : []} countdown={liveDisplayOpen ? countdown : undefined} cameraStream={cameraStream} playback={livePlayback} onPlaybackCommand={(sourceId, patch) => changeVideoPlayback('live', sourceId, patch)} onPlaybackTime={(sourceId, currentTime, duration) => handleVideoTime('live', sourceId, currentTime, duration)} alert={liveDisplayOpen ? activeAlert : null} onPrevious={() => moveLive(-1)} onNext={() => moveLive(1)} canNavigate={sequence.length > 0 || (liveSlide?.kind === 'pdf' && livePosition === null && (liveSlide.pageCount ?? 1) > 1)} onAction={() => moveLive(1)} emptyLabel={liveDisplayOpen ? 'Nothing live yet' : 'Live display is closed'} />
+              <MonitorPanel type="preview" slide={previewSlide} theme={themeForSlide(previewSlide, presentationTheme, songThemeOverrides)} bibleTemplate={selectedBibleTemplate} cameraStream={cameraStream} playback={previewPlayback} delayLiveVideo={delayLiveVideo} onDelayLiveVideoChange={setDelayLiveVideo} onPlaybackCommand={(sourceId, patch) => changeVideoPlayback('preview', sourceId, patch)} onPlaybackTime={(sourceId, currentTime, duration) => handleVideoTime('preview', sourceId, currentTime, duration)} onPrevious={() => movePreview(-1)} onNext={() => movePreview(1)} canNavigate={sequence.length > 0 || (previewSlide?.kind === 'pdf' && previewPosition === null && (previewSlide.pageCount ?? 0) > 1)} onAction={() => previewSlide && sendLive(previewSlide, previewPosition)} />
+              <MonitorPanel type="live" slide={liveDisplayOpen ? liveSlide : null} nextSlide={liveDisplayOpen ? nextSlide : null} theme={themeForSlide(liveDisplayOpen ? liveSlide : null, presentationTheme, songThemeOverrides)} bibleTemplate={selectedBibleTemplate} overlays={liveDisplayOpen ? overlays : []} countdown={liveDisplayOpen ? countdown : undefined} cameraStream={cameraStream} playback={livePlayback} onPlaybackCommand={(sourceId, patch) => changeVideoPlayback('live', sourceId, patch)} onPlaybackTime={(sourceId, currentTime, duration) => handleVideoTime('live', sourceId, currentTime, duration)} alert={liveDisplayOpen ? activeAlert : null} onPrevious={() => moveLive(-1)} onNext={() => moveLive(1)} canNavigate={sequence.length > 0 || (liveSlide?.kind === 'pdf' && livePosition === null && (liveSlide.pageCount ?? 1) > 1)} onAction={() => moveLive(1)} emptyLabel={liveDisplayOpen ? 'Nothing live yet' : 'Live display is closed'} />
             </div>
             <div className="operator-status feed-search-bar" role="search" aria-label={`Search ${presentationFeedLabels[activeFeed]}`}>
               <Icon name="search" size={17} />
               {activeFeed === 'bible' && <select aria-label="Bible search type" value={bibleSearchMode} onChange={(event) => { setBibleSearchMode(event.target.value as 'reference' | 'keyword'); setBookSuggestionsVisible(false) }}><option value="reference">Reference</option><option value="keyword">Keyword</option></select>}
               <div className="feed-search-input-wrap">
-                <input type="search" role={activeFeed === 'bible' && bibleSearchMode === 'reference' ? 'combobox' : undefined} aria-autocomplete={activeFeed === 'bible' && bibleSearchMode === 'reference' ? 'list' : undefined} aria-expanded={Boolean(bookSuggestions.length)} aria-controls={bookSuggestions.length ? 'bible-book-suggestions' : undefined} aria-activedescendant={bookSuggestions[activeBookSuggestion] ? `bible-book-suggestion-${activeBookSuggestion}` : undefined} aria-label={`Search ${presentationFeedLabels[activeFeed]}`} value={feedSearchQuery} onFocus={() => setBookSuggestionsVisible(true)} onBlur={() => setBookSuggestionsVisible(false)} onChange={(event) => { setFeedSearchQuery(event.target.value); setActiveBookSuggestion(-1); setBookSuggestionsVisible(true) }} onKeyDown={(event) => { if (bookSuggestions.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setActiveBookSuggestion((index) => event.key === 'ArrowDown' ? Math.min(index + 1, bookSuggestions.length - 1) : Math.max(index - 1, 0)); return } if (event.key === 'Escape' && bookSuggestions.length) { event.preventDefault(); setBookSuggestionsVisible(false); return } if (event.key === 'Enter') { event.preventDefault(); if (bookSuggestions[activeBookSuggestion]) chooseBookSuggestion(bookSuggestions[activeBookSuggestion]); else submitFeedSearch() } }} placeholder={activeFeed === 'bible' ? bibleSearchMode === 'reference' ? 'Search passage (e.g. John 3:16-18)' : 'Search words in the Bible' : `Search ${presentationFeedLabels[activeFeed]}`} />
+                <input type="search" role={activeFeed === 'bible' && bibleSearchMode === 'reference' ? 'combobox' : undefined} aria-autocomplete={activeFeed === 'bible' && bibleSearchMode === 'reference' ? 'list' : undefined} aria-expanded={Boolean(bookSuggestions.length)} aria-controls={bookSuggestions.length ? 'bible-book-suggestions' : undefined} aria-activedescendant={bookSuggestions[activeBookSuggestion] ? `bible-book-suggestion-${activeBookSuggestion}` : undefined} aria-label={`Search ${presentationFeedLabels[activeFeed]}`} value={feedSearchQuery} onFocus={() => setBookSuggestionsVisible(true)} onBlur={() => setBookSuggestionsVisible(false)} onChange={(event) => { setFeedSearchQuery(event.target.value); setActiveBookSuggestion(-1); setBookSuggestionsVisible(true) }} onKeyDown={(event) => { if (bookSuggestions.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setActiveBookSuggestion((index) => event.key === 'ArrowDown' ? Math.min(index + 1, bookSuggestions.length - 1) : Math.max(index - 1, 0)); return } if (event.key === 'Escape' && bookSuggestions.length) { event.preventDefault(); setBookSuggestionsVisible(false); return } if (event.key === 'Enter') { event.preventDefault(); if (bookSuggestions[activeBookSuggestion]) chooseBookSuggestion(bookSuggestions[activeBookSuggestion]); else submitFeedSearch() } }} placeholder={activeFeed === 'bible' ? bibleSearchMode === 'reference' ? 'Search passage (e.g. John 3:16,18,21)' : 'Search words in the Bible' : `Search ${presentationFeedLabels[activeFeed]}`} />
                 {bookSuggestions.length > 0 && <div id="bible-book-suggestions" className="bible-book-suggestions" role="listbox" aria-label="Bible books">{bookSuggestions.map((name, index) => <button id={`bible-book-suggestion-${index}`} key={name} role="option" aria-selected={index === activeBookSuggestion} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => chooseBookSuggestion(name)}>{name}</button>)}</div>}
               </div>
               <button type="button" onClick={submitFeedSearch} disabled={!feedSearchQuery.trim()}>Search</button>
@@ -1601,11 +1821,11 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
             ] as const).map(([key, label]) => <button key={key} className={activeFeed === key ? 'selected' : ''} onClick={() => { setActiveFeed(key); setFeedSearchQuery(''); if (key !== 'bible') setBibleSearchRequest(null); if (key !== 'lyrics') { setLyricsPresentRequest(null); setLyricsImportRequest(0) } }}>{label}</button>)}</nav>
             <div className="feed-content">
               {activeFeed === 'bible' && <BibleSourcePicker key={resourceRevision} onPreview={preview} onSendLive={(slide) => sendLive(slide, null)} onPresentSlides={presentSlides} onAdd={addToSequence} onAddMany={addManyToSequence} previewSourceId={previewSlide?.sourceId ?? null} searchRequest={bibleSearchRequest} searchQuery={feedSearchQuery} searchMode={bibleSearchMode} onBookNamesChange={updateBibleBookNames} />}
-              {activeFeed === 'lyrics' && <SongSourcePicker key={resourceRevision} searchQuery={feedSearchQuery} presentRequest={lyricsPresentRequest} selectedSongIds={selectedSongIds} onSelectedSongIdsChange={setSelectedSongIds} onEditSong={openSongEditor} onAddSong={() => openSongEditor(null)} onDeleteSongs={deleteLibrarySongs} onExportSongs={openSongExport} onPreview={preview} onSendLive={(slide) => sendLive(slide, null)} onPresentSlides={presentSlides} onAdd={addToSequence} previewSourceId={previewSlide?.sourceId ?? null} />}
-              {activeFeed === 'media' && <MediaSourcePicker searchQuery={feedSearchQuery} onPreview={preview} onSendLive={(slide) => sendLive(slide, null)} onAdd={addToSequence} previewSourceId={previewSlide?.sourceId ?? null} />}
+              {activeFeed === 'lyrics' && <SongSourcePicker key={resourceRevision} searchQuery={feedSearchQuery} presentRequest={lyricsPresentRequest} selectedSongIds={selectedSongIds} onSelectedSongIdsChange={setSelectedSongIds} onSelectedSongChange={setSelectedSongForTheme} onEditSong={openSongEditor} onAddSong={() => openSongEditor(null)} onDeleteSongs={deleteLibrarySongs} onExportSongs={openSongExport} onPreview={preview} onSendLive={(slide) => sendLive(slide, null)} onPresentSlides={presentSlides} onAdd={addToSequence} previewSourceId={previewSlide?.sourceId ?? null} />}
+              {activeFeed === 'media' && <MediaSourcePicker searchQuery={feedSearchQuery} onPreview={preview} onSendLive={(slide) => sendLive(slide, null)} onAdd={addToSequence} previewSourceId={previewSlide?.sourceId ?? null} resourceRevision={resourceRevision} protectedIds={protectedMediaIds(sequence, previewSlide, liveSlide, presentationTheme, songThemeOverrides, bibleTemplates)} onRefresh={refreshImportedResources} onSetAsTheme={(file, textColor) => setPresentationTheme({ kind: 'media', id: `media:${file.id}`, name: file.filename, mediaId: file.id, mediaType: file.mediaType, mediaPath: file.localPath, playbackUrl: file.playbackUrl, textColor })} onUpdateTheme={(file, textColor) => { const update = (current: PresentationTheme) => current.kind === 'media' && current.mediaId === file.id ? { ...current, name: file.filename, mediaPath: file.localPath, playbackUrl: file.playbackUrl, textColor } : current; setPresentationTheme(update); setSongThemeOverrides((current) => Object.fromEntries(Object.entries(current).map(([id, item]) => [id, update(item)]))) }} />}
               {activeFeed === 'presentations' && <PresentationLibraryFeed presentations={presentations} searchQuery={feedSearchQuery} showSlideCount={sequence.length} onRefreshShows={refreshPresentations} onPreview={preview} onSendLive={(slide) => void sendLive(slide, null)} onAdd={addToSequence} onAddMany={addManyToSequence} onOpenExternal={openExternalPresentationFile} onDeleteFile={deletePresentationFile} powerpointSession={powerpointSession} onStartPowerpoint={startPowerPointSession} onStopPowerpoint={stopPowerPointSession} />}
               {activeFeed === 'live' && <NetworkLiveFeed searchQuery={feedSearchQuery} onConnect={connectNetworkFeed} onConnectCamera={connectCamera} onConnectUrl={connectStreamUrl} onStop={stopNetworkFeed} slide={liveFeedSlide} cameraStream={cameraStream} onPreview={preview} onSendLive={(slide) => sendLive(slide, null)} />}
-              {activeFeed === 'themes' && <ThemesFeed searchQuery={feedSearchQuery} theme={presentationTheme} onSelect={setPresentationTheme} liveFeed={liveFeedSlide} resourceRevision={resourceRevision} />}
+              {activeFeed === 'themes' && <ThemesFeed searchQuery={feedSearchQuery} theme={presentationTheme} onSelect={setPresentationTheme} liveFeed={liveFeedSlide} resourceRevision={resourceRevision} protectedIds={protectedMediaIds(sequence, previewSlide, liveSlide, presentationTheme, songThemeOverrides, bibleTemplates)} onRefresh={refreshImportedResources} selectedSong={selectedSongForTheme} songTheme={selectedSongForTheme ? songThemeOverrides[selectedSongForTheme.id] : undefined} onSetSongTheme={(songId, item) => setSongThemeOverrides((current) => ({ ...current, [songId]: item }))} onRemoveSongTheme={(songId) => setSongThemeOverrides((current) => { const next = { ...current }; delete next[songId]; return next })} onUpdateTheme={(file, textColor) => { const update = (current: PresentationTheme) => current.kind === 'media' && current.mediaId === file.id ? { ...current, name: file.filename, mediaPath: file.localPath, playbackUrl: file.playbackUrl, textColor } : current; setPresentationTheme(update); setSongThemeOverrides((current) => Object.fromEntries(Object.entries(current).map(([id, item]) => [id, update(item)]))) }} onUpdateCustomTheme={(updated) => { setPresentationTheme((current) => current.id === updated.id ? updated : current); setSongThemeOverrides((current) => Object.fromEntries(Object.entries(current).map(([id, item]) => [id, item.id === updated.id ? updated : item]))) }} onDeleteCustomTheme={(id) => { if (presentationTheme.id === id) setPresentationTheme(defaultTheme); setSongThemeOverrides((current) => Object.fromEntries(Object.entries(current).filter(([, item]) => item.id !== id))) }} bibleTemplates={bibleTemplates} selectedBibleTemplate={selectedBibleTemplate} onSelectBibleTemplate={setSelectedBibleTemplateId} onSaveBibleTemplate={(item, oldId) => { setBibleTemplates((current) => oldId ? current.map((template) => template.id === oldId ? item : template) : [...current, item]); setSelectedBibleTemplateId(item.id) }} onDeleteBibleTemplate={(id) => { setBibleTemplates((current) => current.filter((item) => item.id !== id)); if (selectedBibleTemplateId === id) setSelectedBibleTemplateId(defaultBibleTemplate.id) }} />}
               {activeFeed === 'functions' && <FunctionsFeed searchQuery={feedSearchQuery} countdown={countdown} onChange={setCountdown} />}
               {activeFeed === 'overlays' && <OverlaysFeed searchQuery={feedSearchQuery} overlays={overlays} onChange={setOverlays} />}
               {activeFeed === 'url' && <div className="feed-coming-soon"><strong>{presentationFeedLabels[activeFeed]}</strong><p>{feedSearchQuery ? `No URL media matches “${feedSearchQuery}”.` : 'This content feed is planned and remains deferred.'}</p></div>}
@@ -1618,9 +1838,9 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
         <aside className="operator-display-controls operator-pane">
           <header className="pane-heading"><div><strong>Display controls</strong><small>{liveDisplayOpen ? 'Local Live monitor ready' : 'Local Live monitor closed'}</small></div><span className={liveDisplayOpen ? 'display-ready-dot' : 'display-closed-dot'} /></header>
           <section className="display-control-group"><h3>Clear items</h3><button onClick={() => stagePreview(null, null)} disabled={!previewSlide}>Clear Preview</button><button onClick={() => { setLiveSlide(null); setLivePosition(null); setLivePlayback(null) }} disabled={!liveSlide}>Clear Live content</button><button onClick={clearMediaFromSequence} disabled={!sequence.some((item) => item.kind === 'image' || item.kind === 'video')}>Clear media from show</button><button onClick={() => setOverlays((items) => items.map((item) => item.locked ? item : { ...item, visible: false }))} disabled={!overlays.some((item) => item.visible && !item.locked)}>Clear unlocked overlays</button><button onClick={() => setActiveAlert(null)} disabled={!activeAlert}>Clear message alert</button><button onClick={() => setLiveDisplayOpen(false)} disabled={!liveDisplayOpen}>Hide operator Live monitor</button><button onClick={() => setLiveDisplayOpen(true)} disabled={liveDisplayOpen}>Show operator Live monitor</button></section>
-          <details className="display-control-group bible-detection-panel" open={speechStatus === 'listening'}>
-            <summary>Offline Bible detection</summary>
-            <small>Microphone speech is checked against the KJV as it arrives. Combined mode compares both final transcripts; a reference found in only one transcript stays in Preview for review.</small>
+          <details className="display-control-group bible-detection-panel" open={speechStatus !== 'stopped'}>
+            <summary>Bible reference detection</summary>
+            <small>{detectionSettings.speechEngine === 'deepgram' ? 'Spoken audio segments are sent to Deepgram Nova-3 for transcription, then matched against the local KJV.' : detectionSettings.speechEngine === 'groq' ? 'Spoken audio segments are sent to Groq Whisper Large v3 with Bible book names as context, then matched against the local KJV.' : 'Microphone speech is checked against the local KJV. Combined mode compares both final transcripts; a reference found in only one transcript stays in Preview for review.'}</small>
             <textarea aria-label="Latest speech phrase or transcript to search" rows={3} maxLength={2000} value={detectionTranscript} onChange={(event) => setDetectionTranscript(event.target.value)} placeholder="Latest speech phrase appears here; paste text to search manually" />
             <button className="save-presentation-button" onClick={() => enqueueBibleTranscript()} disabled={!detectionTranscript.trim() || detectionBusy}>{detectionBusy ? 'Matching…' : 'Find Bible passages'}</button>
             {detectionMessage && <small role="status">{detectionMessage}</small>}
@@ -1630,24 +1850,40 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
               <div className="display-actions"><button type="button" onClick={() => addManyToSequence(slidesForDetectedReference(candidate))}>Review {candidate.verses.length === 1 ? 'verse' : 'verses'}</button><button type="button" className="save-presentation-button" onClick={() => presentSlides(slidesForDetectedReference(candidate))}>Send Live</button></div>
             </article>)}
           </details>
-          <details className="display-control-group speech-detection-panel" open={speechStatus === 'listening'}>
+          <details className="display-control-group speech-detection-panel" open={speechStatus !== 'stopped'}>
             <summary>Microphone detection</summary>
-            <small>Combined mode checks streaming and Whisper transcripts against the local Bible. Audio stays in memory and is discarded; it is never saved.</small>
+            <small>{detectionSettings.speechEngine === 'deepgram' ? 'Deepgram uses the key for this app session only; BibleShow does not save it. Audio is sent over HTTPS for transcription.' : detectionSettings.speechEngine === 'groq' ? 'Groq uses your key for this app session only; BibleShow does not save it. Audio is sent over HTTPS. Groq’s free plan has usage limits.' : 'Combined mode rechecks each phrase with the offline Qwen3 recognizer. Bible matching is English-only. Audio stays in memory and is discarded; it is never saved.'}</small>
             <label>Input microphone<select value={selectedAudioInput} onChange={(event) => setSelectedAudioInput(event.target.value)}><option value="">Default microphone</option>{audioInputs.map((input) => <option key={input.index} value={input.index}>{input.name}{input.is_default ? ' · default' : ''}</option>)}</select></label>
-            <label>Recognition mode<select value={detectionSettings.speechEngine} disabled={speechStatus === 'listening'} onChange={(event) => setDetectionSettings((settings) => ({ ...settings, speechEngine: event.target.value as BibleDetectionSettings['speechEngine'] }))}><option value="combined">Streaming + Whisper comparison</option><option value="streaming">Fast streaming only · English model</option></select></label>
-            {detectionSettings.speechEngine === 'combined' && <label>Whisper language<select value={detectionSettings.whisperLanguage} disabled={speechStatus === 'listening'} onChange={(event) => setDetectionSettings((settings) => ({ ...settings, whisperLanguage: event.target.value as BibleDetectionSettings['whisperLanguage'] }))}><option value="en">English</option><option value="auto">Detect automatically</option></select></label>}
+            <label>Recognition mode<select value={detectionSettings.speechEngine} disabled={speechStatus === 'starting' || speechStatus === 'listening'} onChange={(event) => setDetectionSettings((settings) => ({ ...settings, speechEngine: event.target.value as BibleDetectionSettings['speechEngine'] }))}><option value="combined">Streaming + Qwen3 · offline</option><option value="streaming">Fast streaming only · offline</option><option value="deepgram">Deepgram Nova-3 · online</option><option value="groq">Groq Whisper Large v3 · online</option></select></label>
+            {detectionSettings.speechEngine === 'deepgram' && <label>Deepgram API key<input type="password" autoComplete="off" spellCheck={false} value={deepgramApiKey} onChange={(event) => setDeepgramApiKey(event.target.value)} placeholder="Enter the replacement key" /></label>}
+            {detectionSettings.speechEngine === 'groq' && <label>Groq API key<input type="password" autoComplete="off" spellCheck={false} value={groqApiKey} onChange={(event) => setGroqApiKey(event.target.value)} placeholder="Enter your Groq key for this session" /></label>}
             <label className="speech-detection-toggle"><input type="checkbox" checked={detectionSettings.detectWhileListening} onChange={(event) => setDetectionSettings((settings) => ({ ...settings, detectWhileListening: event.target.checked }))} />Detect Bible matches while listening</label>
-            <label className="speech-detection-toggle"><input type="checkbox" checked={detectionSettings.directReferencesToLive} onChange={(event) => setDetectionSettings((settings) => ({ ...settings, directReferencesToLive: event.target.checked }))} />Send validated verse references to Live after recognition finalizes</label>
+            <label className="speech-detection-toggle"><input type="checkbox" checked={detectionSettings.directReferencesToLive} onChange={(event) => setDetectionSettings((settings) => ({ ...settings, directReferencesToLive: event.target.checked }))} />Auto-send confirmed verse references to Live</label>
             <label className="speech-detection-toggle"><input type="checkbox" checked={false} disabled title="Available after semantic matching is calibrated" />Send paraphrases to Live automatically</label>
             <label>Review wording matches from {detectionSettings.reviewThreshold}%<input type="range" min="50" max="95" step="1" value={detectionSettings.reviewThreshold} onChange={(event) => setDetectionSettings((settings) => ({ ...settings, reviewThreshold: Math.min(Number(event.target.value), settings.liveThreshold) }))} /></label>
             <label>Paraphrase Auto-Live threshold {detectionSettings.liveThreshold}%<input type="range" min="70" max="100" step="1" value={detectionSettings.liveThreshold} disabled /></label>
             <small>Direct references are checked against installed Bible verses. Wording scores are similarity, not accuracy. Semantic paraphrase matching and calibrated Auto-Live still need to be completed.</small>
-            <div className="display-actions"><button type="button" onClick={() => void refreshAudioInputs()}>Refresh microphones</button>{speechStatus === 'listening' ? <button type="button" onClick={() => void stopBibleMicrophone()}>Stop listening</button> : <button className="save-presentation-button" type="button" onClick={() => { setSpeechStatus('listening'); void startBibleMicrophone() }} disabled={!isTauri()}>Start listening</button>}</div>
+            <div className="display-actions">
+              <button type="button" onClick={() => void refreshAudioInputs()}>Refresh microphones</button>
+              {speechStatus === 'listening'
+                ? <button type="button" onClick={() => void stopBibleMicrophone()}>Stop listening</button>
+                : speechStatus === 'starting'
+                  ? <button type="button" disabled>Starting…</button>
+                  : <button className="save-presentation-button" type="button" onClick={() => void startBibleMicrophone()} disabled={!isTauri()}>Start listening</button>}
+            </div>
             <small role="status">{speechMessage || (speechStatus === 'listening' ? 'Listening for speech…' : 'Microphone is stopped.')}</small>
+            {speechStatus === 'listening' && <>
+              <div className="speech-input-meter" role="meter" aria-label="Microphone input level" aria-valuemin={0} aria-valuemax={1} aria-valuenow={Math.min(1, speechInputLevel * 10)}>
+                <div className="speech-input-meter-fill" style={{ width: `${Math.min(100, speechInputLevel * 1000)}%` }} />
+              </div>
+              <small>{speechInputLevel >= 0.004 ? 'Microphone audio is reaching BibleShow.' : 'No input level yet — speak into the selected microphone or choose another input.'}</small>
+            </>}
             {speechInterim && <p className="speech-interim" aria-live="polite">Heard: {speechInterim}</p>}
+            {lastSpeechRecognition && <div className="speech-recognition-compare"><small>Final transcript · {lastSpeechRecognition.engine}</small><p>{lastSpeechRecognition.text}</p>{lastSpeechRecognition.alternative && <><small>Streaming transcript · sherpa-onnx</small><p>{lastSpeechRecognition.alternative}</p></>}</div>}
           </details>
           <section className="display-control-group"><h3>Audience output</h3><label>Display<select value={selectedDisplay} onChange={(event) => { userSelectedDisplay.current = true; setSelectedDisplay(event.target.value) }} disabled={!displays.length}><option value="">Select a display</option>{displays.map((display) => <option key={display.id} value={display.id}>{display.name} · {display.isPrimary ? 'Primary' : 'Secondary'} · {display.width} × {display.height}</option>)}</select></label><div className="display-actions"><button className="save-presentation-button" onClick={() => void toggleAudienceWindow(true)} disabled={audienceWindowOpen || selectedDisplay === ''}>Open fullscreen output</button><button type="button" onClick={() => void refreshDisplays()}>Refresh displays</button></div><button className="display-close-button" onClick={() => void toggleAudienceWindow(false)} disabled={!audienceWindowOpen}>Close audience output</button><small role="status">{audienceWindowOpen ? `Live is projecting to ${selectedDisplayInfo?.name ?? 'the selected screen'}. ${displayStatus}` : displayStatus}</small></section>
-          <section className="display-control-group message-alert-controls"><h3>Message alert</h3><label>Title<input value={alertTitleDraft} maxLength={80} onChange={(event) => setAlertTitleDraft(event.target.value)} placeholder="Name this message" /></label><label>Message<textarea value={alertDraft} onChange={(event) => setAlertDraft(event.target.value)} placeholder="Type a message for the audience" rows={3} /></label><div className="alert-setting-row"><label>Display style<select value={alertMode} onChange={(event) => setAlertMode(event.target.value as 'static' | 'scrolling')}><option value="static">Static</option><option value="scrolling">Scrolling</option></select></label><label>Position<select value={alertPosition} onChange={(event) => setAlertPosition(event.target.value as MessageAlert['position'])}><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></label></div><label>Text size <output>{alertFontSize.toFixed(1)}vw</output><input type="range" min="1.8" max="6" step="0.1" value={alertFontSize} onChange={(event) => setAlertFontSize(Number(event.target.value))} /></label><div className="alert-color-row"><label>Text color<input type="color" value={alertTextColor} onChange={(event) => setAlertTextColor(event.target.value)} /></label><label>Background<input type="color" value={alertBackgroundColor} onChange={(event) => setAlertBackgroundColor(event.target.value)} /></label></div>{alertMode === 'static' ? <label>Show for (seconds)<input type="number" min="1" max="600" value={alertStaticDuration} onChange={(event) => setAlertStaticDuration(Math.max(1, Math.min(600, Number(event.target.value) || 1)))} /></label> : <><label>Repeat count<input type="number" min="1" max="100" value={alertRepeatCount} disabled={alertRepeatForever} onChange={(event) => setAlertRepeatCount(Math.max(1, Math.min(100, Number(event.target.value) || 1)))} /></label><label className="alert-repeat-toggle"><input type="checkbox" checked={alertRepeatForever} onChange={(event) => setAlertRepeatForever(event.target.checked)} />Continue until removed</label></>}<div className="alert-actions"><button className="save-presentation-button" onClick={showAlert} disabled={!alertDraft.trim() || !liveDisplayOpen}>Show alert</button><button onClick={saveAlertToLibrary} disabled={!alertTitleDraft.trim() || !alertDraft.trim()}>Save message</button><button onClick={() => setActiveAlert(null)} disabled={!activeAlert}>Clear</button></div><label>Search saved messages<input type="search" value={alertLibrarySearch} onChange={(event) => setAlertLibrarySearch(event.target.value)} placeholder="Search titles and messages" /></label><div className="saved-alert-list">{savedAlerts.filter((item) => `${item.title} ${item.content}`.toLowerCase().includes(alertLibrarySearch.trim().toLowerCase())).map((item) => <div key={item.id}><button className="saved-alert-load" onClick={() => loadAlertFromLibrary(item)}><strong>{item.title}</strong><small>{item.content}</small></button><button className="saved-alert-delete" onClick={() => setSavedAlerts((items) => items.filter((saved) => saved.id !== item.id))} aria-label={`Delete saved alert ${item.title}`}>×</button></div>)}{savedAlerts.length === 0 && <small className="saved-alert-empty">Save a titled message to reuse it here.</small>}{savedAlerts.length > 0 && !savedAlerts.some((item) => `${item.title} ${item.content}`.toLowerCase().includes(alertLibrarySearch.trim().toLowerCase())) && <small className="saved-alert-empty">No saved messages match.</small>}</div></section>
+          <section className="display-control-group message-alert-controls"><h3>Message alert</h3><label>Title<input value={alertTitleDraft} maxLength={80} onChange={(event) => setAlertTitleDraft(event.target.value)} placeholder="Name this message" /></label><label>Message<textarea value={alertDraft} onChange={(event) => setAlertDraft(event.target.value)} placeholder="Type a message for the audience" rows={3} /></label><div className="alert-setting-row"><label>Display style<select value={alertMode} onChange={(event) => setAlertMode(event.target.value as 'static' | 'scrolling')}><option value="static">Static</option><option value="scrolling">Scrolling</option></select></label><label>Position<select value={alertPosition} onChange={(event) => setAlertPosition(event.target.value as MessageAlert['position'])}><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></label></div><label>Text size <output>{alertFontSize.toFixed(1)}vw</output><input type="range" min="1.8" max="6" step="0.1" value={alertFontSize} onChange={(event) => setAlertFontSize(Number(event.target.value))} /></label><div className="alert-setting-row"><label>Font<select value={alertFontFamily} onChange={(event) => setAlertFontFamily(event.target.value)}>{alertFontFamilies.map((font) => <option key={font.value} value={font.value}>{font.name}</option>)}</select></label><label className="alert-repeat-toggle"><input type="checkbox" checked={alertBold} onChange={(event) => setAlertBold(event.target.checked)} />Bold</label></div><div className="alert-color-row"><label>Text color<input type="color" value={alertTextColor} onChange={(event) => setAlertTextColor(event.target.value)} /></label><label>Background<input type="color" value={alertBackgroundColor} onChange={(event) => setAlertBackgroundColor(event.target.value)} /></label></div>{alertMode === 'static' ? <label>Show for (seconds)<input type="number" min="1" max="600" value={alertStaticDuration} onChange={(event) => setAlertStaticDuration(Math.max(1, Math.min(600, Number(event.target.value) || 1)))} /></label> : <><label>Repeat count<input type="number" min="1" max="100" value={alertRepeatCount} disabled={alertRepeatForever} onChange={(event) => setAlertRepeatCount(Math.max(1, Math.min(100, Number(event.target.value) || 1)))} /></label><label className="alert-repeat-toggle"><input type="checkbox" checked={alertRepeatForever} onChange={(event) => setAlertRepeatForever(event.target.checked)} />Continue until removed</label></>}<div className="alert-actions"><button className="save-presentation-button" onClick={showAlert} disabled={!alertDraft.trim() || !liveDisplayOpen}>Show alert</button><button onClick={saveAlertToLibrary} disabled={!alertTitleDraft.trim() || !alertDraft.trim()}>{editingSavedAlertId ? 'Update saved message' : 'Save message'}</button>{editingSavedAlertId && <button onClick={() => setEditingSavedAlertId(null)}>Cancel edit</button>}<button onClick={() => setActiveAlert(null)} disabled={!activeAlert}>Clear</button></div></section>
+          <details className="display-control-group saved-alert-bucket"><summary><h3>Saved messages</h3><span>{savedAlerts.length}</span></summary><label>Search in<select value={alertSearchField} onChange={(event) => setAlertSearchField(event.target.value as typeof alertSearchField)}><option value="both">Title and content</option><option value="title">Title</option><option value="content">Content</option></select></label><label>Search saved messages<input type="search" value={alertLibrarySearch} onChange={(event) => setAlertLibrarySearch(event.target.value)} placeholder="Search title or message content" /></label><div className="saved-alert-list">{savedAlerts.filter(matchesSavedAlertSearch).map((item) => <div key={item.id}><button className="saved-alert-load" onClick={() => loadAlertFromLibrary(item)}><strong>{item.title}</strong><small>{item.content}</small></button><button className="saved-alert-edit" onClick={() => loadAlertFromLibrary(item, true)} aria-label={`Edit saved message ${item.title}`}>Edit</button><button className="saved-alert-delete" onClick={() => setSavedAlerts((items) => items.filter((saved) => saved.id !== item.id))} aria-label={`Delete saved alert ${item.title}`}>×</button></div>)}{savedAlerts.length === 0 && <small className="saved-alert-empty">Save a titled message to reuse it here.</small>}{savedAlerts.length > 0 && !savedAlerts.some(matchesSavedAlertSearch) && <small className="saved-alert-empty">No saved messages match.</small>}</div></details>
           {activeAlert && <p className="alert-live-status" role="status">{activeAlert.mode === 'scrolling' ? activeAlert.repeatCount === null ? 'Scrolling until removed' : `Scrolling ${activeAlert.repeatCount} time${activeAlert.repeatCount === 1 ? '' : 's'}` : `Static for ${activeAlert.staticDurationSeconds}s`} · {activeAlert.position}</p>}
         </aside>
       </div>
@@ -1962,15 +2198,32 @@ function SavedPresentationsFeed({ presentations, searchQuery, onRefresh, onPrevi
   </div>
 }
 
-function ThemesFeed({ searchQuery, theme, onSelect, liveFeed, resourceRevision }: { searchQuery: string; theme: PresentationTheme; onSelect: (theme: PresentationTheme) => void; liveFeed: PresentationSlide | null; resourceRevision: number }) {
+function ThemesFeed({ searchQuery, theme, onSelect, liveFeed, resourceRevision, protectedIds, onRefresh, selectedSong, songTheme, onSetSongTheme, onRemoveSongTheme, onUpdateTheme, onUpdateCustomTheme, onDeleteCustomTheme, bibleTemplates, selectedBibleTemplate, onSelectBibleTemplate, onSaveBibleTemplate, onDeleteBibleTemplate }: { searchQuery: string; theme: PresentationTheme; onSelect: (theme: PresentationTheme) => void; liveFeed: PresentationSlide | null; resourceRevision: number; protectedIds: ReadonlySet<string>; onRefresh: () => void; selectedSong: SongSummary | null; songTheme?: PresentationTheme; onSetSongTheme: (songId: string, theme: PresentationTheme) => void; onRemoveSongTheme: (songId: string) => void; onUpdateTheme: (file: MediaFile, textColor: string) => void; onUpdateCustomTheme: (theme: SolidTheme) => void; onDeleteCustomTheme: (themeId: string) => void; bibleTemplates: BibleTemplate[]; selectedBibleTemplate: BibleTemplate; onSelectBibleTemplate: (id: string) => void; onSaveBibleTemplate: (template: BibleTemplate, oldId: string | null) => void; onDeleteBibleTemplate: (id: string) => void }) {
   const [files, setFiles] = useState<MediaFile[]>([])
   const [customThemes, setCustomThemes] = useState<SolidTheme[]>(loadCustomThemes)
+  const [mediaTextColors, setMediaTextColors] = useState<Record<string, string>>(loadMediaThemeTextColors)
   const [name, setName] = useState('')
   const [backgroundColor, setBackgroundColor] = useState('#263a2e')
   const [textColor, setTextColor] = useState('#fffef7')
+  const [editingCustomId, setEditingCustomId] = useState<string | null>(null)
+  const [customEditMode, setCustomEditMode] = useState<'rename' | 'edit'>('edit')
+  const [menu, setMenu] = useState<{ kind: 'solid' | 'media'; id: string; x: number; y: number } | null>(null)
+  const [editingMedia, setEditingMedia] = useState<{ file: MediaFile; editColor: boolean } | null>(null)
+  const [templateEditor, setTemplateEditor] = useState<{ draft: BibleTemplate; oldId: string | null } | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [applyScope, setApplyScope] = useState<'global' | 'song'>('global')
   const query = searchQuery.trim().toLowerCase()
+  const selectedTheme = applyScope === 'song' && selectedSong ? songTheme ?? theme : theme
+
+  function applyTheme(item: PresentationTheme) {
+    if (applyScope === 'song') {
+      if (!selectedSong) { setMessage('Select a song in Lyrics before assigning a song theme.'); return }
+      if (item.kind === 'live') { setMessage('Live feed themes apply globally. Choose Global theme or select a solid or media theme for this song.'); return }
+      onSetSongTheme(selectedSong.id, item)
+      setMessage(`Applied “${item.name}” to ${selectedSong.title}.`)
+    } else onSelect(item)
+  }
 
   useEffect(() => {
     if (!isTauri()) return
@@ -1982,6 +2235,9 @@ function ThemesFeed({ searchQuery, theme, onSelect, liveFeed, resourceRevision }
   useEffect(() => {
     try { localStorage.setItem('bibleshow-custom-themes', JSON.stringify(customThemes)) } catch { setMessage('Could not save custom themes on this device.') }
   }, [customThemes])
+  useEffect(() => {
+    try { localStorage.setItem('bibleshow-media-theme-text-colors', JSON.stringify(mediaTextColors)) } catch { setMessage('Could not save theme text colors on this device.') }
+  }, [mediaTextColors])
 
   async function importThemeFile(file?: File) {
     if (!file) return
@@ -1993,46 +2249,124 @@ function ThemesFeed({ searchQuery, theme, onSelect, liveFeed, resourceRevision }
       const updated = await invoke<MediaFile[]>('get_media_files')
       setFiles(updated)
       const imported = updated.find((entry) => entry.id === item.id) ?? item
-      onSelect({ kind: 'media', id: `media:${imported.id}`, name: imported.filename, mediaId: imported.id, mediaType: imported.mediaType, mediaPath: imported.localPath, playbackUrl: imported.playbackUrl, textColor: '#ffffff' })
+      const chosen = { kind: 'media' as const, id: `media:${imported.id}`, name: imported.filename, mediaId: imported.id, mediaType: imported.mediaType, mediaPath: imported.localPath, playbackUrl: imported.playbackUrl, textColor: mediaTextColors[imported.id] ?? '#ffffff' }
+      applyTheme(chosen)
+      onRefresh()
       setMessage(`Added “${imported.filename}” as a theme.`)
     } catch (error) { setMessage(String(error)) }
     finally { setBusy(false) }
+  }
+
+  function beginCustomEdit(item: SolidTheme, mode: 'rename' | 'edit') {
+    setName(item.name)
+    setBackgroundColor(item.backgroundColor)
+    setTextColor(item.textColor)
+    setEditingCustomId(item.id)
+    setCustomEditMode(mode)
+    setMenu(null)
+  }
+
+  function openBibleTemplate(template: BibleTemplate, oldId: string | null = null) { setTemplateEditor({ draft: template, oldId }) }
+  function createBibleTemplate() { openBibleTemplate({ ...defaultBibleTemplate, id: `bible:${crypto.randomUUID()}`, name: 'New Bible template' }) }
+  function duplicateBibleTemplate() { openBibleTemplate({ ...selectedBibleTemplate, id: `bible:${crypto.randomUUID()}`, name: `${selectedBibleTemplate.name} Copy` }) }
+  function saveBibleTemplate(template: BibleTemplate) {
+    if (!templateEditor) return
+    onSaveBibleTemplate(template, templateEditor.oldId)
+    setTemplateEditor(null)
+    setMessage(`Saved Bible template “${template.name}”.`)
+  }
+  function deleteBibleTemplate() {
+    if (selectedBibleTemplate.id === defaultBibleTemplate.id) return
+    if (!window.confirm(`Delete the “${selectedBibleTemplate.name}” Bible template?`)) return
+    onDeleteBibleTemplate(selectedBibleTemplate.id)
+    setMessage(`Deleted Bible template “${selectedBibleTemplate.name}”.`)
   }
 
   function saveCustomTheme(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const label = name.trim()
     if (!label) return
-    const item: SolidTheme = { kind: 'solid', id: `custom:${crypto.randomUUID()}`, name: label, backgroundColor, textColor }
-    setCustomThemes((items) => [...items, item])
-    onSelect(item)
+    const item: SolidTheme = { kind: 'solid', id: editingCustomId ?? `custom:${crypto.randomUUID()}`, name: label, backgroundColor, textColor }
+    setCustomThemes((items) => editingCustomId ? items.map((existing) => existing.id === editingCustomId ? item : existing) : [...items, item])
+    if (editingCustomId) onUpdateCustomTheme(item)
+    else applyTheme(item)
     setName('')
-    setMessage(`Saved “${label}” to your themes.`)
+    setEditingCustomId(null)
+    setCustomEditMode('edit')
+    setMessage(`${editingCustomId ? 'Updated' : 'Saved'} “${label}” ${editingCustomId ? 'in' : 'to'} your themes.`)
+  }
+
+  async function saveMediaEdit(filename: string, color: string) {
+    if (!editingMedia) return
+    const { file, editColor } = editingMedia
+    if (!isTauri()) { setMessage('Open BibleShow in the desktop app to edit media.'); return }
+    setBusy(true)
+    try {
+      const renamed = filename === file.filename ? file : await invoke<MediaFile>('rename_media_file', { mediaId: file.id, filename })
+      const updated = { ...file, ...renamed, playbackUrl: file.playbackUrl }
+      setFiles((items) => items.map((item) => item.id === file.id ? updated : item))
+      if (editColor) setMediaTextColors((items) => ({ ...items, [file.id]: color }))
+      onUpdateTheme(updated, editColor ? color : mediaTextColors[file.id] ?? '#ffffff')
+      setEditingMedia(null)
+      setMessage(`Updated “${updated.filename}”.`)
+      onRefresh()
+    } catch (error) { setMessage(String(error)) }
+    finally { setBusy(false) }
+  }
+
+  async function deleteMedia(file: MediaFile) {
+    if (protectedIds.has(file.id)) { setMessage('Replace or clear this media from Preview, Live, the current show, or the active theme before deleting it.'); return }
+    if (!window.confirm(`Permanently delete “${file.filename}” from this device?`)) return
+    if (!isTauri()) { setMessage('Open BibleShow in the desktop app to delete media.'); return }
+    setBusy(true)
+    try { await invoke('delete_media_file', { mediaId: file.id }); setFiles((items) => items.filter((item) => item.id !== file.id)); setMessage(`Deleted “${file.filename}”.`); onRefresh() }
+    catch (error) { setMessage(String(error)) }
+    finally { setBusy(false) }
   }
 
   function selectLiveFeed() {
     if (!liveFeed?.liveStreamKind) return
-    onSelect({ kind: 'live', id: `live:${liveFeed.sourceId}`, name: liveFeed.title, sourceId: liveFeed.sourceId, liveStreamKind: liveFeed.liveStreamKind, liveStreamUrl: liveFeed.liveStreamUrl, youtubeVideoId: liveFeed.youtubeVideoId, textColor: '#ffffff' })
+    applyTheme({ kind: 'live', id: `live:${liveFeed.sourceId}`, name: liveFeed.title, sourceId: liveFeed.sourceId, liveStreamKind: liveFeed.liveStreamKind, liveStreamUrl: liveFeed.liveStreamUrl, youtubeVideoId: liveFeed.youtubeVideoId, textColor: '#ffffff' })
   }
 
+  const openMenu = (event: React.MouseEvent, kind: 'solid' | 'media', id: string) => { event.preventDefault(); setMenu({ kind, id, x: event.clientX, y: event.clientY }) }
   const visibleBuiltIns = builtInThemes.filter((item) => !query || `${item.name} solid color`.toLowerCase().includes(query))
   const visibleCustom = customThemes.filter((item) => !query || `${item.name} custom solid color`.toLowerCase().includes(query))
   const visibleFiles = files.filter((item) => !query || `${item.filename} image video`.toLowerCase().includes(query))
   const liveMatches = liveFeed && (!query || `${liveFeed.title} live camera video stream`.toLowerCase().includes(query))
-  const selected = (item: PresentationTheme) => item.id === theme.id
-  const renderSolid = (item: SolidTheme) => <button key={item.id} className={`theme-choice${selected(item) ? ' selected' : ''}`} style={themeStyle(item)} aria-pressed={selected(item)} onClick={() => onSelect(item)}><span className="theme-choice-sample">Ab</span><span><strong>{item.name}</strong><small>{builtInThemes.some((builtIn) => builtIn.id === item.id) ? 'Built-in solid color' : 'Custom solid color'}</small></span><span className="theme-choice-check">{selected(item) ? 'Applied' : 'Apply'}</span></button>
+  const selected = (item: PresentationTheme) => item.id === selectedTheme.id
+  const renderSolid = (item: SolidTheme, editable = false) => <button key={item.id} className={`theme-choice${selected(item) ? ' selected' : ''}`} style={themeStyle(item)} aria-pressed={selected(item)} onClick={() => applyTheme(item)} onContextMenu={editable ? (event) => openMenu(event, 'solid', item.id) : undefined}><span className="theme-choice-sample">Ab</span><span><strong>{item.name}</strong><small>{builtInThemes.some((builtIn) => builtIn.id === item.id) ? 'Built-in solid color' : 'Custom solid color · right-click for actions'}</small></span><span className="theme-choice-check">{selected(item) ? 'Applied' : 'Apply'}</span></button>
+  const selectedCustom = menu?.kind === 'solid' ? customThemes.find((item) => item.id === menu.id) : undefined
+  const selectedMedia = menu?.kind === 'media' ? files.find((item) => item.id === menu.id) : undefined
+  const dismissMenu = () => setMenu(null)
+  const menuActions: ResourceMenuAction[] = selectedCustom ? [
+    { label: 'Rename', onSelect: () => beginCustomEdit(selectedCustom, 'rename') },
+    { label: 'Edit colors', onSelect: () => beginCustomEdit(selectedCustom, 'edit') },
+    { label: 'Set as default', onSelect: () => onSelect(selectedCustom) },
+      { label: 'Delete', danger: true, onSelect: () => { if (window.confirm(`Delete the “${selectedCustom.name}” theme?`)) { setCustomThemes((items) => items.filter((item) => item.id !== selectedCustom.id)); onDeleteCustomTheme(selectedCustom.id); setMessage(`Deleted “${selectedCustom.name}”.`) } } },
+  ] : selectedMedia ? [
+    { label: 'Rename', onSelect: () => setEditingMedia({ file: selectedMedia, editColor: false }) },
+    { label: 'Edit theme', onSelect: () => setEditingMedia({ file: selectedMedia, editColor: true }) },
+    { label: 'Set as default', onSelect: () => onSelect({ kind: 'media', id: `media:${selectedMedia.id}`, name: selectedMedia.filename, mediaId: selectedMedia.id, mediaType: selectedMedia.mediaType, mediaPath: selectedMedia.localPath, playbackUrl: selectedMedia.playbackUrl, textColor: mediaTextColors[selectedMedia.id] ?? '#ffffff' }) },
+    { label: 'Delete', danger: true, disabled: protectedIds.has(selectedMedia.id) || busy, onSelect: () => void deleteMedia(selectedMedia) },
+  ] : []
 
   return <section className="resource-tool-feed themes-feed">
     <header><strong>Themes</strong><span>Choose a shared background for Scripture and lyric slides in Preview, Live, and audience output.</span></header>
-    <section className="theme-section"><h3>Built-in themes</h3><div className="theme-choice-grid">{visibleBuiltIns.map(renderSolid)}{!visibleBuiltIns.length && <small className="theme-empty">No built-in themes match.</small>}</div></section>
-    <section className="theme-section"><h3>Design a theme</h3><form className="theme-editor" onSubmit={saveCustomTheme}><label>Theme name<input value={name} maxLength={48} onChange={(event) => setName(event.target.value)} placeholder="e.g. Youth service" required /></label><label>Background<input type="color" value={backgroundColor} onChange={(event) => setBackgroundColor(event.target.value)} /></label><label>Text<input type="color" value={textColor} onChange={(event) => setTextColor(event.target.value)} /></label><button type="submit" disabled={!name.trim()}>Save theme</button></form>{visibleCustom.length > 0 && <div className="theme-choice-grid">{visibleCustom.map(renderSolid)}</div>}</section>
+    <div className="theme-application-scope" role="group" aria-label="Choose where this theme applies"><button type="button" className={applyScope === 'global' ? 'selected' : ''} aria-pressed={applyScope === 'global'} onClick={() => setApplyScope('global')}>Global theme</button><button type="button" className={applyScope === 'song' ? 'selected' : ''} aria-pressed={applyScope === 'song'} disabled={!selectedSong} onClick={() => setApplyScope('song')}>{selectedSong ? `Selected song: ${selectedSong.title}` : 'Select a song in Lyrics first'}</button>{applyScope === 'song' && selectedSong && songTheme && <button type="button" onClick={() => { onRemoveSongTheme(selectedSong.id); setMessage(`${selectedSong.title} now uses the global theme.`) }}>Use global for this song</button>}<small>{applyScope === 'global' ? 'Theme choices affect Scripture and songs without a local override.' : selectedSong ? `New choices apply only to ${selectedSong.title}.` : 'Browse Lyrics and select a song to enable local themes.'}</small></div>
+    <section className="theme-section bible-template-manager"><div><h3>Bible presentation templates</h3><small>Scripture-only layouts with independent text, reference, background, and fit settings.</small></div><label>Active template<select value={selectedBibleTemplate.id} onChange={(event) => onSelectBibleTemplate(event.target.value)}>{bibleTemplates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><div className="bible-template-actions"><button type="button" onClick={createBibleTemplate}>New</button><button type="button" onClick={() => openBibleTemplate(selectedBibleTemplate, selectedBibleTemplate.id)}>Edit</button><button type="button" onClick={duplicateBibleTemplate}>Duplicate</button><button type="button" className="danger" disabled={selectedBibleTemplate.id === defaultBibleTemplate.id} onClick={deleteBibleTemplate}>Delete</button></div><small>Right-click is not required for template management. The active template applies to every Bible slide in Preview, Live, and audience output.</small></section>
+    <section className="theme-section"><h3>Built-in themes</h3><div className="theme-choice-grid">{visibleBuiltIns.map((item) => renderSolid(item))}{!visibleBuiltIns.length && <small className="theme-empty">No built-in themes match.</small>}</div></section>
+    <section className="theme-section"><h3>Design a theme</h3><form className="theme-editor" onSubmit={saveCustomTheme}><label>Theme name<input value={name} maxLength={48} onChange={(event) => setName(event.target.value)} placeholder="e.g. Youth service" required /></label>{customEditMode === 'edit' && <><label>Background<input type="color" value={backgroundColor} onChange={(event) => setBackgroundColor(event.target.value)} /></label><label>Text<input type="color" value={textColor} onChange={(event) => setTextColor(event.target.value)} /></label></>}<button type="submit" disabled={!name.trim()}>{editingCustomId ? 'Save changes' : 'Save theme'}</button>{editingCustomId && <button type="button" onClick={() => { setName(''); setEditingCustomId(null); setCustomEditMode('edit') }}>Cancel</button>}</form>{visibleCustom.length > 0 && <div className="theme-choice-grid">{visibleCustom.map((item) => renderSolid(item, true))}</div>}</section>
     <section className="theme-section"><div className="theme-section-heading"><h3>Image and video themes</h3><label className="media-import-button">{busy ? 'Importing…' : 'Import image / video'}<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm" disabled={busy} onChange={(event) => { void importThemeFile(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} /></label></div><div className="theme-media-grid">{visibleFiles.map((item) => {
-      const isSelected = theme.kind === 'media' && theme.mediaId === item.id
+      const isSelected = selectedTheme.kind === 'media' && selectedTheme.mediaId === item.id
       const src = item.playbackUrl ?? convertFileSrc(item.localPath)
-      return <button key={item.id} className={`theme-media-card${isSelected ? ' selected' : ''}`} aria-pressed={isSelected} onClick={() => onSelect({ kind: 'media', id: `media:${item.id}`, name: item.filename, mediaId: item.id, mediaType: item.mediaType, mediaPath: item.localPath, playbackUrl: item.playbackUrl, textColor: '#ffffff' })}>{item.mediaType === 'image' ? <img src={src} alt="" /> : <video src={src} muted playsInline preload="metadata" />}<span>{item.filename}</span></button>
+      return <button key={item.id} className={`theme-media-card${isSelected ? ' selected' : ''}`} aria-pressed={isSelected} onClick={() => applyTheme({ kind: 'media', id: `media:${item.id}`, name: item.filename, mediaId: item.id, mediaType: item.mediaType, mediaPath: item.localPath, playbackUrl: item.playbackUrl, textColor: mediaTextColors[item.id] ?? '#ffffff' })} onContextMenu={(event) => openMenu(event, 'media', item.id)}>{item.mediaType === 'image' ? <img src={src} alt="" /> : <video src={src} muted playsInline preload="metadata" />}<span>{item.filename}</span></button>
     })}{!visibleFiles.length && <small className="theme-empty">{files.length ? 'No media themes match your search.' : 'Import an image or video to use it as a background.'}</small>}</div></section>
-    <section className="theme-section"><h3>Live feed theme</h3>{liveMatches ? <button className={`theme-live-choice${theme.kind === 'live' && selected(theme) ? ' selected' : ''}`} onClick={selectLiveFeed}><span className="live-status-dot" /><span><strong>{liveFeed.title}</strong><small>Use the currently connected camera or stream behind text</small></span><span>{theme.kind === 'live' && selected(theme) ? 'Applied' : 'Apply'}</span></button> : <small className="theme-empty">Connect a camera or video stream from the Live Feed tab to use it here.</small>}</section>
+    <section className="theme-section"><h3>Live feed theme</h3>{liveMatches ? <button className={`theme-live-choice${selectedTheme.kind === 'live' && selected(selectedTheme) ? ' selected' : ''}`} onClick={selectLiveFeed}><span className="live-status-dot" /><span><strong>{liveFeed.title}</strong><small>Use the currently connected camera or stream behind text</small></span><span>{selectedTheme.kind === 'live' && selected(selectedTheme) ? 'Applied' : 'Apply'}</span></button> : <small className="theme-empty">Connect a camera or video stream from the Live Feed tab to use it here.</small>}</section>
     {message && <p className="media-feed-message" role="status">{message}</p>}
+    {menu && menuActions.length > 0 && <ResourceContextMenu title={selectedCustom?.name ?? selectedMedia?.filename ?? ''} x={menu.x} y={menu.y} onDismiss={dismissMenu} actions={menuActions} />}
+    {editingMedia && <MediaResourceEditDialog file={editingMedia.file} initialTextColor={mediaTextColors[editingMedia.file.id] ?? '#ffffff'} allowTextColor={editingMedia.editColor} onClose={() => setEditingMedia(null)} onSave={(filename, color) => void saveMediaEdit(filename, color)} />}
+    {templateEditor && <BibleTemplateEditorDialog template={templateEditor.draft} images={files} globalTheme={theme} onClose={() => setTemplateEditor(null)} onSave={saveBibleTemplate} />}
   </section>
 }
 
@@ -2171,13 +2505,13 @@ function NetworkLiveFeed({ searchQuery, onConnect, onConnectCamera, onConnectUrl
   </section>
 }
 
-function MonitorPanel({ type, slide, nextSlide = null, theme = defaultTheme, overlays = [], countdown, cameraStream, playback, delayLiveVideo = false, onDelayLiveVideoChange, onPlaybackCommand, onPlaybackTime, alert, emptyLabel, onPrevious, onNext, canNavigate, onAction }: { type: 'preview' | 'live'; slide: PresentationSlide | null; nextSlide?: PresentationSlide | null; theme?: PresentationTheme; overlays?: DisplayOverlay[]; countdown?: CountdownFunction; cameraStream: MediaStream | null; playback: VideoPlayback | null; delayLiveVideo?: boolean; onDelayLiveVideoChange?: (value: boolean) => void; onPlaybackCommand: (sourceId: string, patch: Partial<VideoPlayback>) => void; onPlaybackTime: (sourceId: string, currentTime: number, duration: number) => void; alert?: MessageAlert | null; emptyLabel?: string; onPrevious: () => void; onNext: () => void; canNavigate: boolean; onAction: () => void }) {
+function MonitorPanel({ type, slide, nextSlide = null, theme = defaultTheme, bibleTemplate = defaultBibleTemplate, overlays = [], countdown, cameraStream, playback, delayLiveVideo = false, onDelayLiveVideoChange, onPlaybackCommand, onPlaybackTime, alert, emptyLabel, onPrevious, onNext, canNavigate, onAction }: { type: 'preview' | 'live'; slide: PresentationSlide | null; nextSlide?: PresentationSlide | null; theme?: PresentationTheme; bibleTemplate?: BibleTemplate; overlays?: DisplayOverlay[]; countdown?: CountdownFunction; cameraStream: MediaStream | null; playback: VideoPlayback | null; delayLiveVideo?: boolean; onDelayLiveVideoChange?: (value: boolean) => void; onPlaybackCommand: (sourceId: string, patch: Partial<VideoPlayback>) => void; onPlaybackTime: (sourceId: string, currentTime: number, duration: number) => void; alert?: MessageAlert | null; emptyLabel?: string; onPrevious: () => void; onNext: () => void; canNavigate: boolean; onAction: () => void }) {
   const isPreview = type === 'preview'
   const localPlayback = slide?.kind === 'video' && playback?.sourceId === slide.sourceId ? playback : null
   return (
     <section className={`monitor-panel ${isPreview ? 'monitor-preview' : 'monitor-live'}`}>
       <header className="monitor-heading"><div><span className={`monitor-light ${isPreview ? 'is-preview' : slide ? 'is-live' : ''}`} /><strong>{isPreview ? 'PREVIEW' : 'LIVE'}</strong></div><small>{isPreview ? 'Operator selection' : 'Local Live monitor'}</small></header>
-      <div className="monitor-screen-wrap"><SlideScreen slide={slide} theme={theme} mode={type} cameraStream={cameraStream} playback={localPlayback} onPlaybackTime={onPlaybackTime} emptyLabel={emptyLabel ?? (isPreview ? 'Choose content to preview' : 'Nothing live yet')} />{!isPreview && <OverlayStack overlays={overlays} countdown={countdown} />}{!isPreview && alert && <div className={`display-alert ${alert.mode}`} style={messageAlertStyle(alert, true)}><span>{alert.text}</span></div>}</div>
+      <div className="monitor-screen-wrap"><SlideScreen slide={slide} theme={theme} bibleTemplate={bibleTemplate} mode={type} cameraStream={cameraStream} playback={localPlayback} onPlaybackTime={onPlaybackTime} emptyLabel={emptyLabel ?? (isPreview ? 'Choose content to preview' : 'Nothing live yet')} />{!isPreview && <OverlayStack overlays={overlays} countdown={countdown} />}{!isPreview && alert && <div className={`display-alert ${alert.mode}`} style={messageAlertStyle(alert, true)}><span>{alert.text}</span></div>}</div>
       {slide?.kind === 'video' && localPlayback && <VideoTransport playback={localPlayback} showDelay={isPreview} delayLiveVideo={delayLiveVideo} onDelayLiveVideoChange={onDelayLiveVideoChange} onCommand={(patch) => onPlaybackCommand(slide.sourceId, patch)} />}
       {!isPreview && nextSlide && <NextSlidePreview slide={nextSlide} />}
       <footer className="monitor-controls">
@@ -2217,6 +2551,19 @@ function formatVideoTime(seconds: number) {
   return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, '0')}`
 }
 
+function parseBibleVerseSelection(value: string): number[] | null {
+  const verses = new Set<number>()
+  for (const part of value.split(',')) {
+    const match = part.trim().match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/)
+    if (!match) return null
+    const start = Number(match[1])
+    const end = Number(match[2] ?? match[1])
+    if (start < 1 || end < start || end - start > 299) return null
+    for (let verse = start; verse <= end; verse += 1) verses.add(verse)
+  }
+  return verses.size ? [...verses] : null
+}
+
 function BibleSourcePicker({ onPreview, onSendLive, onPresentSlides, onAdd, onAddMany, previewSourceId, searchRequest, searchQuery, searchMode, onBookNamesChange }: { onPreview: (slide: PresentationSlide) => void; onSendLive: (slide: PresentationSlide) => void; onPresentSlides: (slides: PresentationSlide[]) => void; onAdd: (slide: PresentationSlide) => void; onAddMany: (slides: PresentationSlide[]) => void; previewSourceId: string | null; searchRequest: { mode: 'reference' | 'keyword'; query: string; id: number } | null; searchQuery: string; searchMode: 'reference' | 'keyword'; onBookNamesChange: (names: string[]) => void }) {
   const [books, setBooks] = useState<BookSummary[]>([])
   const [translations, setTranslations] = useState<TranslationSummary[]>([])
@@ -2228,16 +2575,20 @@ function BibleSourcePicker({ onPreview, onSendLive, onPresentSlides, onAdd, onAd
   const [error, setError] = useState('')
   const [rangeStart, setRangeStart] = useState(1)
   const [rangeEnd, setRangeEnd] = useState(1)
+  const [selectedPassageVerses, setSelectedPassageVerses] = useState<number[]>([])
   const [searchResults, setSearchResults] = useState<BibleSearchResult[]>([])
   const [searchMessage, setSearchMessage] = useState('')
   const [keywordSuggestions, setKeywordSuggestions] = useState<BibleSearchResult[]>([])
   const [keywordSuggestionStatus, setKeywordSuggestionStatus] = useState('')
-  const pendingRange = useRef<[number, number] | null>(null)
+  const pendingPassageVerses = useRef<number[] | null>(null)
   const handledSearchRequest = useRef<number | null>(null)
   const onPresentSlidesRef = useRef(onPresentSlides)
   useEffect(() => { onPresentSlidesRef.current = onPresentSlides }, [onPresentSlides])
   const activeBook = books.find((book) => book.book_number === bookNumber)
   const currentChapter = chapter?.book_number === bookNumber && chapter.chapter_number === chapterNumber ? chapter : null
+  const selectedPassageVerseNumbers = selectedPassageVerses.length
+    ? selectedPassageVerses
+    : currentChapter?.verses.filter((item) => item.verse_number >= rangeStart && item.verse_number <= rangeEnd).map((item) => item.verse_number) ?? []
   const verse = currentChapter?.verses.find((item) => item.verse_number === verseNumber)
   const slide = verse && currentChapter ? { sourceId: `${translationId}:${bookNumber}:${chapterNumber}:${verseNumber}`, title: `${currentChapter.name} ${chapterNumber}:${verseNumber}`, subtitle: translations.find((item) => item.id === translationId)?.name ?? translationId, body: verse.text, reference: `${currentChapter.name} ${chapterNumber}:${verseNumber}`, kind: 'scripture' as const, translationId, bookNumber, chapterNumber, verseNumber } : null
   const displayError = error || (!isTauri() ? 'Open the desktop app to access the local Bible.' : '')
@@ -2247,6 +2598,10 @@ function BibleSourcePicker({ onPreview, onSendLive, onPresentSlides, onAdd, onAd
     if (!chapterData) return null
     return { sourceId: `${translationId}:${chapterData.book_number}:${chapterData.chapter_number}:${item.verse_number}`, title: `${chapterData.name} ${chapterData.chapter_number}:${item.verse_number}`, subtitle: translations.find((item) => item.id === translationId)?.name ?? translationId, body: item.text, reference: `${chapterData.name} ${chapterData.chapter_number}:${item.verse_number}`, kind: 'scripture', translationId, bookNumber: chapterData.book_number, chapterNumber: chapterData.chapter_number, verseNumber: item.verse_number }
   }, [currentChapter, translationId, translations])
+
+  const passageSlides = currentChapter
+    ? selectedPassageVerseNumbers.map((number) => currentChapter.verses.find((item) => item.verse_number === number)).filter((item): item is ChapterData['verses'][number] => item !== undefined).map((item) => makeVerseSlide(item, currentChapter)).filter((item): item is PresentationSlide => item !== null)
+    : []
 
   useEffect(() => {
     if (!isTauri()) return
@@ -2265,7 +2620,26 @@ function BibleSourcePicker({ onPreview, onSendLive, onPresentSlides, onAdd, onAd
   useEffect(() => {
     if (!books.length) return
     let active = true
-    invoke<ChapterData>('get_bible_chapter', { translationId, bookNumber, chapterNumber }).then((result) => { if (active) { setChapter(result); const pending = pendingRange.current; const maxVerse = result.verses.at(-1)?.verse_number ?? 1; if (pending) { const start = Math.min(pending[0], maxVerse); const end = Math.max(start, Math.min(pending[1], maxVerse)); setVerseNumber(start); setRangeStart(start); setRangeEnd(end); pendingRange.current = null } else { setVerseNumber(1); setRangeStart(1); setRangeEnd(1) } setError('') } }).catch((reason) => { if (active) setError(String(reason)) })
+    invoke<ChapterData>('get_bible_chapter', { translationId, bookNumber, chapterNumber }).then((result) => {
+      if (!active) return
+      setChapter(result)
+      const pending = pendingPassageVerses.current
+      const maxVerse = result.verses.at(-1)?.verse_number ?? 1
+      const validPending = pending?.filter((number) => number <= maxVerse) ?? []
+      if (validPending.length) {
+        setSelectedPassageVerses(validPending)
+        setVerseNumber(validPending[0])
+        setRangeStart(Math.min(...validPending))
+        setRangeEnd(Math.max(...validPending))
+      } else {
+        setSelectedPassageVerses([])
+        setVerseNumber(1)
+        setRangeStart(1)
+        setRangeEnd(1)
+      }
+      pendingPassageVerses.current = null
+      setError('')
+    }).catch((reason) => { if (active) setError(String(reason)) })
     return () => { active = false }
   }, [books.length, bookNumber, chapterNumber, translationId])
 
@@ -2303,34 +2677,37 @@ function BibleSourcePicker({ onPreview, onSendLive, onPresentSlides, onAdd, onAd
         } catch (reason) { if (active) setSearchMessage(String(reason)) }
         return
       }
-      const match = searchRequest.query.trim().match(/^(.+?)\s+(\d+):(\d+)(?:\s*-\s*(\d+))?$/)
+      const match = searchRequest.query.trim().match(/^(.+?)\s+(\d+):(.+)$/)
       const book = match && books.find((item) => item.name.toLowerCase() === match[1].trim().toLowerCase())
-      if (!match || !book) { setSearchMessage('Enter a reference such as John 3:16 or John 3:16-18.'); return }
-      const chap = Number(match[2]), start = Number(match[3]), end = Number(match[4] || match[3])
-      if (start < 1 || end < start) { setSearchMessage('Check the verse range and try again.'); return }
+      if (!match || !book) { setSearchMessage('Enter a reference such as John 3:16,18,21 or John 3:16-18.'); return }
+      const chap = Number(match[2])
+      const requestedVerses = parseBibleVerseSelection(match[3])
+      if (!requestedVerses || chap < 1 || chap > book.chapter_count) { setSearchMessage('Check the chapter and verse selection, then try again.'); return }
       setSearchMessage('Loading passage…')
       try {
         const result = await invoke<ChapterData>('get_bible_chapter', { translationId, bookNumber: book.book_number, chapterNumber: chap })
         if (!active) return
         const lastVerse = result.verses.at(-1)?.verse_number ?? 0
-        if (start > lastVerse) { setSearchMessage(`${book.name} ${chap} has no verse ${start}.`); return }
-        const last = Math.min(end, lastVerse)
-        const slides = result.verses.filter((item) => item.verse_number >= start && item.verse_number <= last).map((item) => makeVerseSlide(item, result)).filter((item): item is PresentationSlide => item !== null)
+        const invalidVerse = requestedVerses.find((number) => number > lastVerse)
+        if (invalidVerse) { setSearchMessage(`${book.name} ${chap} has no verse ${invalidVerse}.`); return }
+        const slides = requestedVerses.map((number) => result.verses.find((item) => item.verse_number === number)).filter((item): item is ChapterData['verses'][number] => item !== undefined).map((item) => makeVerseSlide(item, result)).filter((item): item is PresentationSlide => item !== null)
+        if (slides.length !== requestedVerses.length) { setSearchMessage('One or more selected verses could not be loaded.'); return }
+        pendingPassageVerses.current = book.book_number !== bookNumber || chap !== chapterNumber ? requestedVerses : null
         setBookNumber(book.book_number)
         setChapterNumber(chap)
         setChapter(result)
-        setVerseNumber(start)
-        setRangeStart(start)
-        setRangeEnd(last)
-        pendingRange.current = null
-        setSearchMessage(`Loaded ${book.name} ${chap}:${start}${last === start ? '' : `-${last}`} · ${slides.length} verse slides.`)
+        setSelectedPassageVerses(requestedVerses)
+        setVerseNumber(requestedVerses[0])
+        setRangeStart(Math.min(...requestedVerses))
+        setRangeEnd(Math.max(...requestedVerses))
+        setSearchMessage(`Loaded ${book.name} ${chap}:${match[3].replace(/\s+/g, '')} · ${slides.length} selected verse slides.`)
         onPresentSlidesRef.current(slides)
       } catch (reason) {
         if (active) setSearchMessage(String(reason))
       }
     })
     return () => { active = false }
-  }, [searchRequest, books, translationId, makeVerseSlide])
+  }, [searchRequest, books, translationId, bookNumber, chapterNumber, makeVerseSlide])
 
   function searchResultSlide(result: BibleSearchResult): PresentationSlide {
     return { sourceId: `${translationId}:${result.book_number}:${result.chapter_number}:${result.verse_number}`, title: `${result.book_name} ${result.chapter_number}:${result.verse_number}`, subtitle: translations.find((item) => item.id === translationId)?.name ?? translationId, body: result.text, reference: `${result.book_name} ${result.chapter_number}:${result.verse_number}`, kind: 'scripture', translationId, bookNumber: result.book_number, chapterNumber: result.chapter_number, verseNumber: result.verse_number }
@@ -2343,9 +2720,11 @@ function BibleSourcePicker({ onPreview, onSendLive, onPresentSlides, onAdd, onAd
       setChapterNumber(result.chapter_number)
       setVerseNumber(result.verse_number)
       if (foundBook.book_number === bookNumber && result.chapter_number === chapterNumber && currentChapter) {
+        pendingPassageVerses.current = null
+        setSelectedPassageVerses([result.verse_number])
         setRangeStart(result.verse_number)
         setRangeEnd(result.verse_number)
-      } else pendingRange.current = [result.verse_number, result.verse_number]
+      } else pendingPassageVerses.current = [result.verse_number]
     }
     setKeywordSuggestions([])
     setKeywordSuggestionStatus('')
@@ -2357,10 +2736,16 @@ function BibleSourcePicker({ onPreview, onSendLive, onPresentSlides, onAdd, onAd
       {keywordResultsOpen ? <div className="bible-search-results expanded"><span>{searchMessage}</span>{searchResults.map((result) => <button key={`${result.book_number}-${result.chapter_number}-${result.verse_number}`} onClick={() => selectSearchResult(result)} onDoubleClick={() => onSendLive({ sourceId: `${translationId}:${result.book_number}:${result.chapter_number}:${result.verse_number}`, title: `${result.book_name} ${result.chapter_number}:${result.verse_number}`, subtitle: translations.find((item) => item.id === translationId)?.name ?? translationId, body: result.text, reference: `${result.book_name} ${result.chapter_number}:${result.verse_number}`, kind: 'scripture', translationId, bookNumber: result.book_number, chapterNumber: result.chapter_number, verseNumber: result.verse_number })} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); const slide = { sourceId: `${translationId}:${result.book_number}:${result.chapter_number}:${result.verse_number}`, title: `${result.book_name} ${result.chapter_number}:${result.verse_number}`, subtitle: translations.find((item) => item.id === translationId)?.name ?? translationId, body: result.text, reference: `${result.book_name} ${result.chapter_number}:${result.verse_number}`, kind: 'scripture' as const, translationId, bookNumber: result.book_number, chapterNumber: result.chapter_number, verseNumber: result.verse_number }; onSendLive(slide) } }}><strong>{result.book_name} {result.chapter_number}:{result.verse_number}</strong><span>{result.text}</span></button>)}</div> : <>
       <div className="source-selects">
         <label>Version<select value={translationId} onChange={(event) => setTranslationId(event.target.value)}>{translations.map((translation) => <option key={translation.id} value={translation.id}>{translation.name}</option>)}</select></label>
-        <label>Book<select value={bookNumber} onChange={(event) => { setBookNumber(Number(event.target.value)); setChapterNumber(1) }} disabled={!books.length}>{books.map((book) => <option key={book.book_number} value={book.book_number}>{book.name}</option>)}</select></label>
-        <label>Chapter<select value={chapterNumber} onChange={(event) => setChapterNumber(Number(event.target.value))} disabled={!activeBook}>{Array.from({ length: activeBook?.chapter_count ?? 0 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></label>
+        <label>Book<select value={bookNumber} onChange={(event) => { pendingPassageVerses.current = null; setSelectedPassageVerses([]); setBookNumber(Number(event.target.value)); setChapterNumber(1) }} disabled={!books.length}>{books.map((book) => <option key={book.book_number} value={book.book_number}>{book.name}</option>)}</select></label>
+        <label>Chapter<select value={chapterNumber} onChange={(event) => { pendingPassageVerses.current = null; setSelectedPassageVerses([]); setChapterNumber(Number(event.target.value)) }} disabled={!activeBook}>{Array.from({ length: activeBook?.chapter_count ?? 0 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></label>
       </div>
-      <div className="passage-range"><span>Passage slides</span><label>From<select value={rangeStart} onChange={(event) => setRangeStart(Number(event.target.value))} disabled={!currentChapter}>{currentChapter?.verses.map((item) => <option key={item.verse_number} value={item.verse_number}>{item.verse_number}</option>)}</select></label><label>To<select value={rangeEnd} onChange={(event) => setRangeEnd(Number(event.target.value))} disabled={!currentChapter}>{currentChapter?.verses.filter((item) => item.verse_number >= rangeStart).map((item) => <option key={item.verse_number} value={item.verse_number}>{item.verse_number}</option>)}</select></label><button disabled={!currentChapter || rangeEnd < rangeStart} onClick={() => { const data = currentChapter; if (!data) return; const slides = data.verses.filter((item) => item.verse_number >= rangeStart && item.verse_number <= rangeEnd).map((item) => makeVerseSlide(item, data)).filter((item): item is PresentationSlide => item !== null); onAddMany(slides) }}>Add passage</button><button disabled={!currentChapter || rangeEnd < rangeStart} onClick={() => { const data = currentChapter; if (!data) return; const slides = data.verses.filter((item) => item.verse_number >= rangeStart && item.verse_number <= rangeEnd).map((item) => makeVerseSlide(item, data)).filter((item): item is PresentationSlide => item !== null); onPresentSlides(slides) }}>Preview &amp; Live</button></div>
+      <div className="passage-range">
+        <span>Passage slides</span>
+        <label>From<select value={rangeStart} onChange={(event) => { setSelectedPassageVerses([]); setRangeStart(Number(event.target.value)) }} disabled={!currentChapter}>{currentChapter?.verses.map((item) => <option key={item.verse_number} value={item.verse_number}>{item.verse_number}</option>)}</select></label>
+        <label>To<select value={rangeEnd} onChange={(event) => { setSelectedPassageVerses([]); setRangeEnd(Number(event.target.value)) }} disabled={!currentChapter}>{currentChapter?.verses.filter((item) => item.verse_number >= rangeStart).map((item) => <option key={item.verse_number} value={item.verse_number}>{item.verse_number}</option>)}</select></label>
+        <button disabled={!passageSlides.length} onClick={() => onAddMany(passageSlides)}>Add passage</button>
+        <button disabled={!passageSlides.length} onClick={() => onPresentSlides(passageSlides)}>Preview &amp; Live</button>
+      </div>
       {keywordSuggestionStatus && !keywordResultsOpen && <section className="bible-keyword-suggestions" aria-label="Suggested Bible passages"><header><strong>{keywordSuggestionStatus}</strong><small>Updates as you type</small></header>{keywordSuggestions.map((result) => <button key={`suggestion-${result.book_number}-${result.chapter_number}-${result.verse_number}`} type="button" onClick={() => selectSearchResult(result)} onDoubleClick={() => onSendLive(searchResultSlide(result))} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); onSendLive(searchResultSlide(result)) } }}><strong>{result.book_name} {result.chapter_number}:{result.verse_number}</strong><span>{result.text}</span></button>)}</section>}
       {searchMessage && searchRequest?.mode === searchMode && searchRequest.query.trim() === searchQuery.trim() && <p className="source-search-status" role="status">{searchMessage}</p>}
       <div className="source-list-heading"><span>VERSE</span><span>{translations.find((item) => item.id === translationId)?.id ?? 'KJV'}</span></div>
@@ -2368,8 +2753,8 @@ function BibleSourcePicker({ onPreview, onSendLive, onPresentSlides, onAdd, onAd
         const verseSlide = makeVerseSlide(item)
         if (!verseSlide) return null
         const isPreview = previewSourceId === verseSlide.sourceId
-        const inPassage = item.verse_number >= rangeStart && item.verse_number <= rangeEnd
-        return <button className={`source-verse-row${item.verse_number === verseNumber ? ' selected' : ''}${inPassage ? ' in-passage' : ''}${isPreview ? ' is-preview' : ''}`} key={item.verse_number} aria-pressed={isPreview} draggable onDragStart={(event) => event.dataTransfer.setData('text/bibleshow-slide', JSON.stringify(verseSlide))} onClick={() => { setVerseNumber(item.verse_number); setRangeStart(item.verse_number); setRangeEnd(item.verse_number); onPreview(verseSlide) }} onDoubleClick={() => onSendLive(verseSlide)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); onSendLive(verseSlide) } }}><sup>{item.verse_number}</sup><span>{item.text}</span>{isPreview && <small>PREVIEW</small>}</button>
+        const inPassage = selectedPassageVerseNumbers.includes(item.verse_number)
+        return <button className={`source-verse-row${item.verse_number === verseNumber ? ' selected' : ''}${inPassage ? ' in-passage' : ''}${isPreview ? ' is-preview' : ''}`} key={item.verse_number} aria-pressed={isPreview} draggable onDragStart={(event) => event.dataTransfer.setData('text/bibleshow-slide', JSON.stringify(verseSlide))} onClick={() => { pendingPassageVerses.current = null; setSelectedPassageVerses([]); setVerseNumber(item.verse_number); setRangeStart(item.verse_number); setRangeEnd(item.verse_number); onPreview(verseSlide) }} onDoubleClick={() => onSendLive(verseSlide)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); onSendLive(verseSlide) } }}><sup>{item.verse_number}</sup><span>{item.text}</span>{isPreview && <small>PREVIEW</small>}</button>
       })}{displayError && <p className="source-error">{displayError}</p>}</div>
       <div className="source-actions"><button onClick={() => slide && onPreview(slide)} disabled={!slide}>Preview verse</button><button onClick={() => slide && onAdd(slide)} disabled={!slide}><Icon name="plus" size={14} /> Add to sequence</button></div>
       </>}
@@ -2441,7 +2826,7 @@ function lyricSectionLabel(section: SongDetail['sections'][number], index: numbe
   return section.section_type.replace('-', ' ').replace(/^./, (letter) => letter.toUpperCase())
 }
 
-function SongSourcePicker({ searchQuery, presentRequest, selectedSongIds, onSelectedSongIdsChange, onEditSong, onAddSong, onDeleteSongs, onExportSongs, onPreview, onSendLive, onPresentSlides, onAdd, previewSourceId }: { searchQuery: string; presentRequest: { query: string; id: number } | null; selectedSongIds: string[]; onSelectedSongIdsChange: (ids: string[]) => void; onEditSong: (id: string) => void; onAddSong: () => void; onDeleteSongs: (ids: string[]) => void; onExportSongs: (ids: string[]) => void; onPreview: (slide: PresentationSlide) => void; onSendLive: (slide: PresentationSlide) => void; onPresentSlides: (slides: PresentationSlide[]) => void; onAdd: (slide: PresentationSlide) => void; previewSourceId: string | null }) {
+function SongSourcePicker({ searchQuery, presentRequest, selectedSongIds, onSelectedSongIdsChange, onSelectedSongChange, onEditSong, onAddSong, onDeleteSongs, onExportSongs, onPreview, onSendLive, onPresentSlides, onAdd, previewSourceId }: { searchQuery: string; presentRequest: { query: string; id: number } | null; selectedSongIds: string[]; onSelectedSongIdsChange: (ids: string[]) => void; onSelectedSongChange: (song: SongSummary | null) => void; onEditSong: (id: string) => void; onAddSong: () => void; onDeleteSongs: (ids: string[]) => void; onExportSongs: (ids: string[]) => void; onPreview: (slide: PresentationSlide) => void; onSendLive: (slide: PresentationSlide) => void; onPresentSlides: (slides: PresentationSlide[]) => void; onAdd: (slide: PresentationSlide) => void; previewSourceId: string | null }) {
   const [category, setCategory] = useState<'all' | 'hymn' | 'song'>('all')
   const [songs, setSongs] = useState<SongSummary[]>([])
   const [selectedSongId, setSelectedSongId] = useState('')
@@ -2456,6 +2841,8 @@ function SongSourcePicker({ searchQuery, presentRequest, selectedSongIds, onSele
   const currentDetail = detail?.id === selectedSongId ? detail : null
   const visibleSections = currentDetail ? splitFormattedSongSections(currentDetail.sections) : []
   const displayError = error || (!isTauri() ? 'Open the desktop app to access local lyrics.' : '')
+
+  useEffect(() => { onSelectedSongChange(songs.find((song) => song.id === selectedSongId) ?? null) }, [songs, selectedSongId, onSelectedSongChange])
 
   useEffect(() => {
     if (!contextMenu) return
@@ -2669,11 +3056,14 @@ function SongExportDialog({ songIds, onClose }: { songIds: string[]; onClose: ()
   return <div className="project-change-backdrop lyrics-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><section className="project-change-dialog song-export-dialog" role="dialog" aria-modal="true" aria-labelledby="song-export-title"><header><h2 id="song-export-title">Export {single ? 'song' : `${songIds.length} songs`}</h2><button type="button" aria-label="Close export dialog" onClick={onClose}>×</button></header><p>Choose a file format. A collection exports as one CSV file.</p><label>File format<select value={format} onChange={(event) => setFormat(event.target.value as typeof format)}><option value="csv">CSV collection</option>{single && <><option value="openlyrics">OpenLyrics XML</option><option value="opensong">OpenSong XML</option><option value="txt">Plain text</option></>}</select></label>{message && <p className="song-dialog-message" role="alert">{message}</p>}<footer><button type="button" onClick={onClose} disabled={busy}>Cancel</button><button type="button" className="save-presentation-button" onClick={() => void exportSelected()} disabled={busy}>{busy ? 'Preparing…' : 'Export file'}</button></footer></section></div>
 }
 
-function MediaSourcePicker({ searchQuery, onPreview, onSendLive, onAdd, previewSourceId }: { searchQuery: string; onPreview: (slide: PresentationSlide) => void; onSendLive: (slide: PresentationSlide) => void; onAdd: (slide: PresentationSlide) => void; previewSourceId: string | null }) {
+function MediaSourcePicker({ searchQuery, onPreview, onSendLive, onAdd, previewSourceId, resourceRevision, protectedIds, onRefresh, onSetAsTheme, onUpdateTheme }: { searchQuery: string; onPreview: (slide: PresentationSlide) => void; onSendLive: (slide: PresentationSlide) => void; onAdd: (slide: PresentationSlide) => void; previewSourceId: string | null; resourceRevision: number; protectedIds: ReadonlySet<string>; onRefresh: () => void; onSetAsTheme: (file: MediaFile, textColor: string) => void; onUpdateTheme: (file: MediaFile, textColor: string) => void }) {
   const [files, setFiles] = useState<MediaFile[]>([])
+  const [mediaTextColors, setMediaTextColors] = useState<Record<string, string>>(loadMediaThemeTextColors)
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'video'>('all')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [editingMedia, setEditingMedia] = useState<{ file: MediaFile; editColor: boolean } | null>(null)
   const displayMessage = message || (!isTauri() ? 'Open the desktop app to import and display local media.' : '')
   const normalizedSearch = searchQuery.trim().toLowerCase()
   const visibleFiles = files.filter((file) => (mediaFilter === 'all' || file.mediaType === mediaFilter) && (!normalizedSearch || `${file.filename} ${file.mediaType}`.toLowerCase().includes(normalizedSearch)))
@@ -2683,7 +3073,9 @@ function MediaSourcePicker({ searchQuery, onPreview, onSendLive, onAdd, previewS
     let active = true
     invoke<MediaFile[]>('get_media_files').then((items) => { if (active) setFiles(items) }).catch((error) => { if (active) setMessage(String(error)) })
     return () => { active = false }
-  }, [])
+  }, [resourceRevision])
+
+  useEffect(() => { try { localStorage.setItem('bibleshow-media-theme-text-colors', JSON.stringify(mediaTextColors)) } catch { setMessage('Could not save theme text colors on this device.') } }, [mediaTextColors])
 
   async function importMedia(selected: FileList | null) {
     if (!selected?.length) return
@@ -2712,11 +3104,44 @@ function MediaSourcePicker({ searchQuery, onPreview, onSendLive, onAdd, previewS
       const importedVideos = imported.length - importedImages
       const importedLabels = [importedImages ? `${importedImages} image${importedImages === 1 ? '' : 's'}` : '', importedVideos ? `${importedVideos} video${importedVideos === 1 ? '' : 's'}` : ''].filter(Boolean)
       setMessage(importedLabels.length ? `Added ${importedLabels.join(' and ')} to this device.` : 'Those media files are already in your library.')
+      onRefresh()
     } catch (error) {
       setMessage(imported.length ? `Added ${imported.length} media file${imported.length === 1 ? '' : 's'} before the next file failed: ${String(error)}` : String(error))
     }
     finally { setBusy(false) }
   }
+
+  async function saveMediaEdit(filename: string, color: string) {
+    if (!editingMedia) return
+    const { file, editColor } = editingMedia
+    if (!isTauri()) { setMessage('Open BibleShow in the desktop app to edit media.'); return }
+    setBusy(true)
+    try {
+      const renamed = filename === file.filename ? file : await invoke<MediaFile>('rename_media_file', { mediaId: file.id, filename })
+      const updated = { ...file, ...renamed, playbackUrl: file.playbackUrl }
+      setFiles((items) => items.map((item) => item.id === file.id ? updated : item))
+      if (editColor) { setMediaTextColors((items) => ({ ...items, [file.id]: color })); onUpdateTheme(updated, color) }
+      else onUpdateTheme(updated, mediaTextColors[file.id] ?? '#ffffff')
+      setEditingMedia(null)
+      setMessage(`Updated “${updated.filename}”.`)
+      onRefresh()
+    } catch (error) { setMessage(String(error)) }
+    finally { setBusy(false) }
+  }
+
+  async function deleteMedia(file: MediaFile) {
+    if (protectedIds.has(file.id)) { setMessage('Replace or clear this media from Preview, Live, the current show, or the active theme before deleting it.'); return }
+    if (!window.confirm(`Permanently delete “${file.filename}” from this device?`)) return
+    if (!isTauri()) { setMessage('Open BibleShow in the desktop app to delete media.'); return }
+    setBusy(true)
+    try { await invoke('delete_media_file', { mediaId: file.id }); setFiles((items) => items.filter((item) => item.id !== file.id)); setMessage(`Deleted “${file.filename}”.`); onRefresh() }
+    catch (error) { setMessage(String(error)) }
+    finally { setBusy(false) }
+  }
+
+  const openMenu = (event: React.MouseEvent, file: MediaFile) => { event.preventDefault(); setMenu({ id: file.id, x: event.clientX, y: event.clientY }) }
+  const selectedFile = menu ? files.find((file) => file.id === menu.id) : undefined
+  const dismissMenu = () => setMenu(null)
 
   return <div className="source-browser media-source-browser">
     <div className="media-feed-toolbar"><div><strong>Videos &amp; Images</strong><span>{files.filter((file) => file.mediaType === 'image').length} images · {files.filter((file) => file.mediaType === 'video').length} videos · videos play muted</span></div><div className="media-type-filter" role="group" aria-label="Filter media library">{(['all', 'image', 'video'] as const).map((filter) => <button key={filter} type="button" aria-pressed={mediaFilter === filter} onClick={() => setMediaFilter(filter)}>{filter === 'all' ? 'All' : filter === 'image' ? 'Images' : 'Videos'}</button>)}</div><label className="media-import-button">{busy ? 'Importing…' : 'Import media'}<input type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm" multiple disabled={busy} onChange={(event) => { void importMedia(event.currentTarget.files); event.currentTarget.value = '' }} /></label></div>
@@ -2725,10 +3150,20 @@ function MediaSourcePicker({ searchQuery, onPreview, onSendLive, onAdd, previewS
       const slide: PresentationSlide = { sourceId: `media:${file.id}`, title: file.filename, subtitle: file.mediaType === 'video' ? 'Video' : 'Image', body: '', reference: file.filename, kind: file.mediaType, mediaId: file.id, mediaPath: file.localPath, mediaUrl: file.playbackUrl ?? undefined }
       const isPreview = previewSourceId === slide.sourceId
       return <article className={`media-image-card${isPreview ? ' is-preview' : ''}`} key={file.id}>
-              <button className="media-image-preview" draggable onDragStart={(event) => event.dataTransfer.setData('text/bibleshow-slide', JSON.stringify(slide))} aria-label={`Preview ${file.filename}; double-click to send Live`} onClick={() => onPreview(slide)} onDoubleClick={() => onSendLive(slide)}>{file.mediaType === 'image' ? <img src={convertFileSrc(file.localPath)} alt="" loading="lazy" /> : <LocalVideo src={file.playbackUrl ?? convertFileSrc(file.localPath)} label={file.filename} preload="metadata" />}<span>{file.filename}</span></button>
+              <button className="media-image-preview" draggable onDragStart={(event) => event.dataTransfer.setData('text/bibleshow-slide', JSON.stringify(slide))} aria-label={`Preview ${file.filename}; double-click to send Live`} onClick={() => onPreview(slide)} onDoubleClick={() => onSendLive(slide)} onContextMenu={(event) => openMenu(event, file)}>{file.mediaType === 'image' ? <img src={convertFileSrc(file.localPath)} alt="" loading="lazy" /> : <LocalVideo src={file.playbackUrl ?? convertFileSrc(file.localPath)} label={file.filename} preload="metadata" />}<span>{file.filename}</span></button>
         <button className="media-image-add" onClick={() => onAdd(slide)} aria-label={`Add ${file.filename} to this show`}>＋</button>
       </article>
     })}{!visibleFiles.length && !busy && <p className="media-library-empty">{files.length ? normalizedSearch ? 'No media matches this search.' : `No ${mediaFilter === 'image' ? 'images' : 'videos'} are in this library yet.` : 'Import PNG, JPEG, GIF, WebP, MP4 or WebM media files to use them as presentation slides.'}</p>}</div>
+    {menu && selectedFile && <ResourceContextMenu title={selectedFile.filename} x={menu.x} y={menu.y} onDismiss={dismissMenu} actions={[
+      { label: 'Preview', onSelect: () => onPreview({ sourceId: `media:${selectedFile.id}`, title: selectedFile.filename, subtitle: selectedFile.mediaType === 'video' ? 'Video' : 'Image', body: '', reference: selectedFile.filename, kind: selectedFile.mediaType, mediaId: selectedFile.id, mediaPath: selectedFile.localPath, mediaUrl: selectedFile.playbackUrl ?? undefined }) },
+      { label: 'Send Live', onSelect: () => onSendLive({ sourceId: `media:${selectedFile.id}`, title: selectedFile.filename, subtitle: selectedFile.mediaType === 'video' ? 'Video' : 'Image', body: '', reference: selectedFile.filename, kind: selectedFile.mediaType, mediaId: selectedFile.id, mediaPath: selectedFile.localPath, mediaUrl: selectedFile.playbackUrl ?? undefined }) },
+      { label: 'Add to current show', onSelect: () => onAdd({ sourceId: `media:${selectedFile.id}`, title: selectedFile.filename, subtitle: selectedFile.mediaType === 'video' ? 'Video' : 'Image', body: '', reference: selectedFile.filename, kind: selectedFile.mediaType, mediaId: selectedFile.id, mediaPath: selectedFile.localPath, mediaUrl: selectedFile.playbackUrl ?? undefined }) },
+      { label: 'Rename', onSelect: () => setEditingMedia({ file: selectedFile, editColor: false }) },
+      { label: 'Edit theme', onSelect: () => setEditingMedia({ file: selectedFile, editColor: true }) },
+      { label: 'Set as default theme', onSelect: () => onSetAsTheme(selectedFile, mediaTextColors[selectedFile.id] ?? '#ffffff') },
+      { label: 'Delete', danger: true, disabled: protectedIds.has(selectedFile.id) || busy, onSelect: () => void deleteMedia(selectedFile) },
+    ]} />}
+    {editingMedia && <MediaResourceEditDialog file={editingMedia.file} initialTextColor={mediaTextColors[editingMedia.file.id] ?? '#ffffff'} allowTextColor={editingMedia.editColor} onClose={() => setEditingMedia(null)} onSave={(filename, color) => void saveMediaEdit(filename, color)} />}
   </div>
 }
 
@@ -2799,7 +3234,7 @@ function LocalVideo({ src, label, sourceId, playback, onPlaybackTime, nativeLoop
   </div>
 }
 
-function SlideScreen({ slide, theme, mode, cameraStream, playback, onPlaybackTime, emptyLabel }: { slide: PresentationSlide | null; theme: PresentationTheme; mode: 'preview' | 'live'; cameraStream: MediaStream | null; playback: VideoPlayback | null; onPlaybackTime: (sourceId: string, currentTime: number, duration: number) => void; emptyLabel: string }) {
+function SlideScreen({ slide, theme, bibleTemplate, mode, cameraStream, playback, onPlaybackTime, emptyLabel }: { slide: PresentationSlide | null; theme: PresentationTheme; bibleTemplate: BibleTemplate; mode: 'preview' | 'live'; cameraStream: MediaStream | null; playback: VideoPlayback | null; onPlaybackTime: (sourceId: string, currentTime: number, duration: number) => void; emptyLabel: string }) {
   if (!slide) return <div className="operator-screen is-empty"><div><Icon name="screen" size={23} /><span>{emptyLabel}</span></div></div>
   if (slide.kind === 'image' && slide.mediaPath) return <article className="operator-screen image-screen"><img src={convertFileSrc(slide.mediaPath)} alt={slide.title} /></article>
   if (slide.kind === 'video' && slide.mediaPath) return <article className="operator-screen video-screen"><LocalVideo src={slide.mediaUrl ?? convertFileSrc(slide.mediaPath)} label={slide.reference} sourceId={slide.sourceId} playback={playback} onPlaybackTime={(currentTime, duration) => onPlaybackTime(slide.sourceId, currentTime, duration)} nativeLoop={mode === 'live'} preload="auto" /></article>
@@ -2810,7 +3245,8 @@ function SlideScreen({ slide, theme, mode, cameraStream, playback, onPlaybackTim
   if (slide.kind === 'live' && slide.liveStreamKind === 'camera') return <article className="operator-screen video-screen"><LiveVideo stream={cameraStream} label="Live camera feed" /></article>
   if (slide.kind === 'live' && slide.liveStreamKind === 'youtube' && slide.youtubeVideoId) return <article className="operator-screen video-screen"><iframe src={youtubeEmbedUrl(slide.youtubeVideoId, true)} title="YouTube Live preview" allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen /></article>
   if (slide.kind === 'live' && slide.liveStreamUrl) return <article className="operator-screen video-screen">{slide.liveStreamKind === 'mjpeg' ? <img src={slide.liveStreamUrl} alt="Live MJPEG feed" /> : <video src={slide.liveStreamUrl} autoPlay muted playsInline />}</article>
-  return <article className={`operator-screen theme-text-slide ${slide.kind === 'scripture' ? 'scripture-screen' : 'lyrics-screen'}`} style={themeStyle(theme)}><ThemeBackground theme={theme} cameraStream={cameraStream} /><span>{slide.subtitle}</span><p>{displayBody(slide)}</p><strong>{slide.reference}</strong></article>
+  if (slide.kind === 'scripture') return <BibleTemplateSlide slide={slide} template={bibleTemplate} theme={theme} cameraStream={cameraStream} mode={mode} />
+  return <article className="operator-screen theme-text-slide lyrics-screen" style={themeStyle(theme)}><ThemeBackground theme={theme} cameraStream={cameraStream} /><span>{slide.subtitle}</span><p>{displayBody(slide)}</p><strong>{slide.reference}</strong></article>
 }
 
 function ThemeBackground({ theme, cameraStream }: { theme: PresentationTheme; cameraStream: MediaStream | null }) {
@@ -2825,13 +3261,92 @@ function ThemeBackground({ theme, cameraStream }: { theme: PresentationTheme; ca
   return <><div className="theme-background-media" aria-hidden="true">{content}</div><div className="theme-background-shade" aria-hidden="true" /></>
 }
 
+function BibleTemplateTextBox({ value, settings }: { value: string; settings: BibleTextLayout }) {
+  const boxRef = useRef<HTMLDivElement>(null)
+  const [fontSize, setFontSize] = useState(settings.fontSize)
+  useEffect(() => {
+    const box = boxRef.current
+    if (!box) return
+    const measure = () => {
+      const base = Math.max(10, Math.min(settings.fontSize * 2, window.innerHeight * settings.fontSize / 1080))
+      let low = 8
+      let high = settings.fit === 'grow' ? base * 2 : base
+      const fits = (size: number) => {
+        box.style.fontSize = `${size}px`
+        return box.scrollHeight <= box.clientHeight + 1 && box.scrollWidth <= box.clientWidth + 1
+      }
+      if (fits(high)) { setFontSize(high); return }
+      for (let iteration = 0; iteration < 12; iteration += 1) {
+        const middle = (low + high) / 2
+        if (fits(middle)) low = middle
+        else high = middle
+      }
+      setFontSize(low)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    window.addEventListener('resize', measure)
+    measure()
+    return () => { observer.disconnect(); window.removeEventListener('resize', measure) }
+  }, [value, settings.fontSize, settings.fit, settings.fontFamily, settings.bold, settings.italic, settings.align, settings.x, settings.y, settings.width, settings.height])
+  return <div className="bible-template-textbox" style={{ left: `${settings.x}%`, top: `${settings.y}%`, width: `${settings.width}%`, height: `${settings.height}%`, color: settings.color, fontFamily: settings.fontFamily, fontSize: `${fontSize}px`, fontWeight: settings.bold ? 700 : 400, fontStyle: settings.italic ? 'italic' : 'normal', textAlign: settings.align }}><div ref={boxRef} className="bible-template-text" style={{ fontSize: `${fontSize}px`, textAlign: settings.align }}>{value}</div></div>
+}
+
+function BibleTemplateSlide({ slide, template, theme, cameraStream, mode }: { slide: PresentationSlide; template: BibleTemplate; theme: PresentationTheme; cameraStream: MediaStream | null; mode: 'preview' | 'live' | 'audience' }) {
+  const style = { ...themeStyle(theme), '--theme-bg': template.backgroundMode === 'color' ? template.backgroundColor : template.backgroundMode === 'global' && theme.kind === 'solid' ? theme.backgroundColor : '#080a09', backgroundColor: template.backgroundMode === 'color' ? template.backgroundColor : undefined } as CSSProperties
+  const articleClass = mode === 'audience' ? 'audience-slide bible-template-slide' : 'operator-screen bible-template-slide'
+  return <article className={articleClass} style={style} aria-label={`${slide.title}: ${slide.reference}`}>
+    {template.backgroundMode === 'global' && <ThemeBackground theme={theme} cameraStream={cameraStream} />}
+    {template.backgroundMode === 'image' && template.backgroundPath && <><div className="bible-template-background"><img src={convertFileSrc(template.backgroundPath)} alt="" /></div><div className="bible-template-shade" /></>}
+    <BibleTemplateTextBox value={displayBody(slide)} settings={template.scripture} />
+    <BibleTemplateTextBox value={slide.reference} settings={template.reference} />
+  </article>
+}
+
+function BibleTextControls({ title, value, onChange }: { title: string; value: BibleTextLayout; onChange: (value: BibleTextLayout) => void }) {
+  const update = (patch: Partial<BibleTextLayout>) => onChange({ ...value, ...patch })
+  return <fieldset className="bible-template-fieldset"><legend>{title}</legend>
+    <div className="bible-template-control-grid">
+      <label>Font<select value={value.fontFamily} onChange={(event) => update({ fontFamily: event.target.value })}>{bibleFontFamilies.map((family) => <option key={family} value={family}>{family.split(',')[0]}</option>)}</select></label>
+      <label>Base size<input type="number" min={12} max={140} value={value.fontSize} onChange={(event) => update({ fontSize: Number(event.target.value) || 12 })} /></label>
+      <label>Color<input type="color" value={value.color} onChange={(event) => update({ color: event.target.value })} /></label>
+      <label>Alignment<select value={value.align} onChange={(event) => update({ align: event.target.value as BibleTextLayout['align'] })}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+      <label className="bible-template-check"><input type="checkbox" checked={value.bold} onChange={(event) => update({ bold: event.target.checked })} /> Bold</label>
+      <label className="bible-template-check"><input type="checkbox" checked={value.italic} onChange={(event) => update({ italic: event.target.checked })} /> Italic</label>
+      <label>Fit to area<select value={value.fit} onChange={(event) => update({ fit: event.target.value as BibleTextFit })}><option value="shrink">Shrink to fit</option><option value="grow">Grow to fit</option></select></label>
+      <label>Horizontal position<input type="range" min={5} max={95} value={value.x} onChange={(event) => update({ x: Number(event.target.value) })} /></label>
+      <label>Vertical position<input type="range" min={5} max={95} value={value.y} onChange={(event) => update({ y: Number(event.target.value) })} /></label>
+      <label>Width<input type="range" min={20} max={100} value={value.width} onChange={(event) => update({ width: Number(event.target.value) })} /></label>
+      <label>Height<input type="range" min={10} max={100} value={value.height} onChange={(event) => update({ height: Number(event.target.value) })} /></label>
+    </div>
+  </fieldset>
+}
+
+function BibleTemplateEditorDialog({ template, images, globalTheme, onClose, onSave }: { template: BibleTemplate; images: MediaFile[]; globalTheme: PresentationTheme; onClose: () => void; onSave: (template: BibleTemplate) => void }) {
+  const [draft, setDraft] = useState(template)
+  const imageOptions = images.filter((file) => file.mediaType === 'image')
+  const sampleSlide: PresentationSlide = { sourceId: 'bible-template-sample', title: 'John 3:16', subtitle: 'King James Version', body: 'For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.', reference: 'John 3:16', kind: 'scripture' }
+  function updateLayout(key: 'scripture' | 'reference', value: BibleTextLayout) { setDraft((current) => ({ ...current, [key]: value })) }
+  return <div className="project-change-backdrop lyrics-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><form className="project-change-dialog bible-template-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="bible-template-editor-title" onSubmit={(event) => { event.preventDefault(); onSave({ ...draft, name: draft.name.trim() }) }}>
+    <header><div><h2 id="bible-template-editor-title">Edit Bible template</h2><small>Changes preview instantly. Scripture and reference styling are independent.</small></div><button type="button" aria-label="Close Bible template editor" onClick={onClose}>×</button></header>
+    <div className="bible-template-editor-body"><div className="bible-template-editor-controls">
+      <label>Template name<input value={draft.name} maxLength={48} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} required /></label>
+      <fieldset className="bible-template-fieldset"><legend>Background</legend><div className="bible-template-control-grid"><label>Background type<select value={draft.backgroundMode} onChange={(event) => setDraft((current) => ({ ...current, backgroundMode: event.target.value as BibleTemplate['backgroundMode'] }))}><option value="global">Use global theme</option><option value="color">Solid color</option><option value="image">Image</option></select></label>{draft.backgroundMode === 'color' && <label>Background color<input type="color" value={draft.backgroundColor} onChange={(event) => setDraft((current) => ({ ...current, backgroundColor: event.target.value }))} /></label>}{draft.backgroundMode === 'image' && <label>Background image<select value={draft.backgroundMediaId ?? ''} onChange={(event) => { const image = imageOptions.find((file) => file.id === event.target.value); setDraft((current) => ({ ...current, backgroundMediaId: image?.id, backgroundPath: image?.localPath })) }}><option value="">Choose an imported image</option>{imageOptions.map((image) => <option key={image.id} value={image.id}>{image.filename}</option>)}</select></label>}</div>{draft.backgroundMode === 'image' && !imageOptions.length && <small>Import an image from Videos / Images first.</small>}</fieldset>
+      <BibleTextControls title="Scripture text" value={draft.scripture} onChange={(value) => updateLayout('scripture', value)} />
+      <BibleTextControls title="Scripture reference" value={draft.reference} onChange={(value) => updateLayout('reference', value)} />
+    </div><div className="bible-template-preview-panel"><strong>Live preview</strong><div className="bible-template-preview"><BibleTemplateSlide slide={sampleSlide} template={draft} theme={globalTheme} cameraStream={null} mode="preview" /></div><small>Preview uses sample KJV text. The selected template will apply to every Bible passage.</small></div></div>
+    <footer><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="save-presentation-button" disabled={!draft.name.trim() || (draft.backgroundMode === 'image' && !draft.backgroundPath)}>Save template</button></footer>
+  </form></div>
+}
+
 export function AudienceWindow() {
-  const [snapshot, setSnapshot] = useState<AudienceSnapshot>({ slide: null, alert: null, videoPlayback: null, theme: defaultTheme, overlays: [], countdown: { durationSeconds: 300, remainingSeconds: 300, endsAtMs: null, running: false, visible: false } })
+  const [snapshot, setSnapshot] = useState<AudienceSnapshot>({ slide: null, alert: null, videoPlayback: null, theme: defaultTheme, bibleTemplate: defaultBibleTemplate, overlays: [], countdown: { durationSeconds: 300, remainingSeconds: 300, endsAtMs: null, running: false, visible: false } })
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
   const audiencePeer = useRef<RTCPeerConnection | null>(null)
+  const usesGlobalBackground = snapshot.slide?.kind !== 'scripture' || snapshot.bibleTemplate.backgroundMode === 'global'
   const cameraSourceId = snapshot.slide?.kind === 'live' && snapshot.slide.liveStreamKind === 'camera'
     ? snapshot.slide.sourceId
-    : snapshot.theme.kind === 'live' && snapshot.theme.liveStreamKind === 'camera' ? snapshot.theme.sourceId : null
+    : usesGlobalBackground && snapshot.theme.kind === 'live' && snapshot.theme.liveStreamKind === 'camera' ? snapshot.theme.sourceId : null
 
   useEffect(() => {
     if (!isTauri()) return
@@ -2884,10 +3399,24 @@ export function AudienceWindow() {
   }, [cameraSourceId])
 
   return <main className="audience-window" aria-label="Audience display">
-    {snapshot.slide ? snapshot.slide.kind === 'image' && snapshot.slide.mediaPath ? <article className="audience-image-slide"><img src={convertFileSrc(snapshot.slide.mediaPath)} alt="" /></article> : snapshot.slide.kind === 'video' && snapshot.slide.mediaPath ? <article className="audience-image-slide"><LocalVideo src={snapshot.slide.mediaUrl ?? convertFileSrc(snapshot.slide.mediaPath)} label={snapshot.slide.reference} sourceId={snapshot.slide.sourceId} playback={snapshot.videoPlayback} nativeLoop preload="auto" /></article> : snapshot.slide.kind === 'pdf' && snapshot.slide.mediaPath ? <article className="audience-pdf-slide"><PDFPageCanvas localPath={snapshot.slide.mediaPath} pageNumber={snapshot.slide.documentPage ?? 1} /></article> : snapshot.slide.kind === 'powerpoint' ? <article className="audience-image-slide">{snapshot.slide.mediaPath && <img src={convertFileSrc(snapshot.slide.mediaPath)} alt="PowerPoint slide" />}</article> : snapshot.slide.kind === 'live' && snapshot.slide.liveStreamKind === 'camera' ? <article className="audience-image-slide"><LiveVideo stream={cameraStream} label="Audience camera feed" /></article> : snapshot.slide.kind === 'live' && snapshot.slide.liveStreamKind === 'youtube' && snapshot.slide.youtubeVideoId ? <article className="audience-image-slide"><iframe src={youtubeEmbedUrl(snapshot.slide.youtubeVideoId, false)} title="YouTube Live audience output" allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen /></article> : snapshot.slide.kind === 'live' && snapshot.slide.liveStreamUrl ? <article className="audience-image-slide">{snapshot.slide.liveStreamKind === 'mjpeg' ? <img src={snapshot.slide.liveStreamUrl} alt="Live stream" /> : <video src={snapshot.slide.liveStreamUrl} autoPlay muted playsInline />}</article> : <article className={`audience-slide theme-text-slide ${snapshot.slide.kind === 'scripture' ? 'scripture-screen' : 'lyrics-screen'}`} style={themeStyle(snapshot.theme)}><ThemeBackground theme={snapshot.theme} cameraStream={cameraStream} /><span>{snapshot.slide.subtitle}</span><p>{displayBody(snapshot.slide)}</p><strong>{snapshot.slide.reference}</strong></article> : <div className="audience-standby" />}
+    {renderAudienceSlide(snapshot, cameraStream)}
     <OverlayStack overlays={snapshot.overlays} countdown={snapshot.countdown} />
     {snapshot.alert && <div className={`audience-alert ${snapshot.alert.mode}`} style={messageAlertStyle(snapshot.alert)}><span>{snapshot.alert.text}</span></div>}
   </main>
+}
+
+function renderAudienceSlide(snapshot: AudienceSnapshot, cameraStream: MediaStream | null): ReactNode {
+  const slide = snapshot.slide
+  if (!slide) return <div className="audience-standby" />
+  if (slide.kind === 'image' && slide.mediaPath) return <article className="audience-image-slide"><img src={convertFileSrc(slide.mediaPath)} alt="" /></article>
+  if (slide.kind === 'video' && slide.mediaPath) return <article className="audience-image-slide"><LocalVideo src={slide.mediaUrl ?? convertFileSrc(slide.mediaPath)} label={slide.reference} sourceId={slide.sourceId} playback={snapshot.videoPlayback} nativeLoop preload="auto" /></article>
+  if (slide.kind === 'pdf' && slide.mediaPath) return <article className="audience-pdf-slide"><PDFPageCanvas localPath={slide.mediaPath} pageNumber={slide.documentPage ?? 1} /></article>
+  if (slide.kind === 'powerpoint') return <article className="audience-image-slide">{slide.mediaPath && <img src={convertFileSrc(slide.mediaPath)} alt="PowerPoint slide" />}</article>
+  if (slide.kind === 'live' && slide.liveStreamKind === 'camera') return <article className="audience-image-slide"><LiveVideo stream={cameraStream} label="Audience camera feed" /></article>
+  if (slide.kind === 'live' && slide.liveStreamKind === 'youtube' && slide.youtubeVideoId) return <article className="audience-image-slide"><iframe src={youtubeEmbedUrl(slide.youtubeVideoId, false)} title="YouTube Live audience output" allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen /></article>
+  if (slide.kind === 'live' && slide.liveStreamUrl) return <article className="audience-image-slide">{slide.liveStreamKind === 'mjpeg' ? <img src={slide.liveStreamUrl} alt="Live stream" /> : <video src={slide.liveStreamUrl} autoPlay muted playsInline />}</article>
+  if (slide.kind === 'scripture') return <BibleTemplateSlide slide={slide} template={snapshot.bibleTemplate} theme={snapshot.theme} cameraStream={cameraStream} mode="audience" />
+  return <article className="audience-slide theme-text-slide lyrics-screen" style={themeStyle(snapshot.theme)}><ThemeBackground theme={snapshot.theme} cameraStream={cameraStream} /><span>{slide.subtitle}</span><p>{displayBody(slide)}</p><strong>{slide.reference}</strong></article>
 }
 
 function LiveVideo({ stream, label }: { stream: MediaStream | null; label: string }) {
@@ -2897,3 +3426,4 @@ function LiveVideo({ stream, label }: { stream: MediaStream | null; label: strin
 }
 
 export default App
+

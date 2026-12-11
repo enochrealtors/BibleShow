@@ -35,3 +35,5 @@ url = "2"
 percent-encoding = "2"
 cpal = "0.15.3"
 sherpa-onnx = "2.0.1"
+ureq = "2.12.1"
+

@@ -117,6 +117,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-log",
+ "ureq",
  "url",
  "uuid",
  "zip",
@@ -5603,3 +5604,4 @@ dependencies = [
  "cc",
  "pkg-config",
 ]
+

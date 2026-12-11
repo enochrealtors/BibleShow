@@ -16,6 +16,11 @@ src-tauri/resources/speech-models/*.download
 src-tauri/resources/speech-models/tokens.txt
 src-tauri/resources/speech-models/tiny-tokens.txt
 src-tauri/resources/speech-models/tiny.en-tokens.txt
+src-tauri/resources/speech-models/base.en-tokens.txt
+
+# Locally downloaded Qwen ASR model and archive
+/speech-model-candidates/
+/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar/
 
 # Editor directories and files
 .vscode/*
@@ -33,3 +38,4 @@ src-tauri/resources/speech-models/tiny.en-tokens.txt
 
 # Locally built installers
 /release/
+
