@@ -1,21 +1,22 @@
+mod api_keys;
 mod bible_detection;
+mod functions;
 mod live_feed;
 mod media_stream;
 mod powerpoint;
 mod resource_import;
 mod speech_recognition;
 
+use percent_encoding::percent_decode_str;
 use roxmltree::{Document, Node};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use percent_encoding::percent_decode_str;
 use std::{fs, io::Read, path::PathBuf};
 use tauri::{
-    Manager,
+    Manager, WebviewUrl,
     ipc::{InvokeBody, Request},
     webview::{PermissionKind, PermissionResponse, WebviewWindowBuilder},
-    WebviewUrl,
 };
 use zip::ZipArchive;
 
@@ -124,20 +125,39 @@ struct BookSummary {
 }
 
 #[derive(Serialize)]
-struct TranslationSummary { id: String, name: String, language: String }
+struct TranslationSummary {
+    id: String,
+    name: String,
+    language: String,
+}
 
 #[derive(Serialize)]
-struct ResourceImportSummary { imported: usize, skipped: usize, detail: String }
+struct ResourceImportSummary {
+    imported: usize,
+    skipped: usize,
+    detail: String,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct BibleImportRequest { id: String, name: String, language: String, files: Vec<ResourceFile> }
+struct BibleImportRequest {
+    id: String,
+    name: String,
+    language: String,
+    files: Vec<ResourceFile>,
+}
 
 #[derive(Deserialize)]
-struct LyricsImportRequest { category: String, files: Vec<ResourceFile> }
+struct LyricsImportRequest {
+    category: String,
+    files: Vec<ResourceFile>,
+}
 
 #[derive(Deserialize)]
-struct ResourceFile { filename: String, content: String }
+struct ResourceFile {
+    filename: String,
+    content: String,
+}
 
 #[derive(Serialize)]
 struct VerseItem {
@@ -495,10 +515,21 @@ fn get_library_summary(app: tauri::AppHandle) -> Result<LibrarySummary, String> 
         )
         .optional()
         .map_err(db_error)?;
-    let kjv_installed: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM translations WHERE id='KJV')", [], |row| row.get(0)).map_err(db_error)?;
+    let kjv_installed: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM translations WHERE id='KJV')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
     let bible_count = |table: &str| -> Result<usize, String> {
-        db.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE translation_id='KJV'"), [], |row| row.get::<_, i64>(0))
-            .map(|number| number as usize).map_err(db_error)
+        db.query_row(
+            &format!("SELECT COUNT(*) FROM {table} WHERE translation_id='KJV'"),
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|number| number as usize)
+        .map_err(db_error)
     };
     Ok(LibrarySummary {
         kjv_installed,
@@ -528,12 +559,24 @@ fn get_library_summary(app: tauri::AppHandle) -> Result<LibrarySummary, String> 
 fn get_bible_translations(app: tauri::AppHandle) -> Result<Vec<TranslationSummary>, String> {
     let db = open_library(&app)?;
     let mut statement = db.prepare("SELECT id,name,language FROM translations ORDER BY CASE WHEN id='KJV' THEN 0 ELSE 1 END,name").map_err(db_error)?;
-    statement.query_map([], |row| Ok(TranslationSummary { id: row.get(0)?, name: row.get(1)?, language: row.get(2)? }))
-        .map_err(db_error)?.collect::<Result<Vec<_>, _>>().map_err(db_error)
+    statement
+        .query_map([], |row| {
+            Ok(TranslationSummary {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                language: row.get(2)?,
+            })
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)
 }
 
 #[tauri::command]
-fn get_bible_books(app: tauri::AppHandle, translation_id: Option<String>) -> Result<Vec<BookSummary>, String> {
+fn get_bible_books(
+    app: tauri::AppHandle,
+    translation_id: Option<String>,
+) -> Result<Vec<BookSummary>, String> {
     let translation_id = translation_id.unwrap_or_else(|| "KJV".into());
     let path = database_path(&app)?;
     if !path.exists() {
@@ -581,12 +624,15 @@ fn get_bible_chapter(
         .prepare("SELECT verse_number,text FROM bible_verses WHERE translation_id=?1 AND book_number=?2 AND chapter_number=?3 ORDER BY verse_number")
         .map_err(db_error)?;
     let verses = query
-        .query_map(params![translation_id, book_number, chapter_number], |row| {
-            Ok(VerseItem {
-                verse_number: row.get(0)?,
-                text: row.get(1)?,
-            })
-        })
+        .query_map(
+            params![translation_id, book_number, chapter_number],
+            |row| {
+                Ok(VerseItem {
+                    verse_number: row.get(0)?,
+                    text: row.get(1)?,
+                })
+            },
+        )
         .map_err(db_error)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_error)?;
@@ -603,7 +649,12 @@ fn get_bible_chapter(
 }
 
 #[tauri::command]
-fn search_bible_keyword(app: tauri::AppHandle, translation_id: Option<String>, query: String, limit: usize) -> Result<Vec<BibleSearchResult>, String> {
+fn search_bible_keyword(
+    app: tauri::AppHandle,
+    translation_id: Option<String>,
+    query: String,
+    limit: usize,
+) -> Result<Vec<BibleSearchResult>, String> {
     let query = query.trim();
     if query.is_empty() || query.chars().count() > 100 {
         return Err("Enter a search phrase of 1 to 100 characters.".into());
@@ -613,13 +664,29 @@ fn search_bible_keyword(app: tauri::AppHandle, translation_id: Option<String>, q
         return Err("Import a Bible version from Home before searching.".into());
     }
     let db = open_library(&app)?;
-    let pattern = format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+    let pattern = format!(
+        "%{}%",
+        query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
     let translation_id = translation_id.unwrap_or_else(|| "KJV".into());
     let limit = i64::try_from(limit).unwrap_or(100).clamp(1, 100);
     let mut statement = db.prepare("SELECT v.book_number,b.name,v.chapter_number,v.verse_number,v.text FROM bible_verses v JOIN bible_books b ON b.translation_id=v.translation_id AND b.book_number=v.book_number WHERE v.translation_id=?1 AND v.text LIKE ?2 ESCAPE '\\' ORDER BY v.book_number,v.chapter_number,v.verse_number LIMIT ?3").map_err(db_error)?;
-    statement.query_map(params![translation_id, pattern, limit], |row| Ok(BibleSearchResult {
-        book_number: row.get(0)?, book_name: row.get(1)?, chapter_number: row.get(2)?, verse_number: row.get(3)?, text: row.get(4)?,
-    })).map_err(db_error)?.collect::<Result<Vec<_>, _>>().map_err(db_error)
+    statement
+        .query_map(params![translation_id, pattern, limit], |row| {
+            Ok(BibleSearchResult {
+                book_number: row.get(0)?,
+                book_name: row.get(1)?,
+                chapter_number: row.get(2)?,
+                verse_number: row.get(3)?,
+                text: row.get(4)?,
+            })
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)
 }
 
 #[tauri::command]
@@ -637,9 +704,14 @@ fn detect_bible_references(
         return Err("Import a Bible version from Home before detecting passages.".into());
     }
     let db = open_library(&app)?;
-    let books = db.prepare("SELECT book_number,name FROM bible_books WHERE translation_id=?1 ORDER BY book_number")
+    let books = db
+        .prepare(
+            "SELECT book_number,name FROM bible_books WHERE translation_id=?1 ORDER BY book_number",
+        )
         .map_err(db_error)?
-        .query_map([&translation_id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+        .query_map([&translation_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(db_error)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_error)?;
@@ -651,23 +723,53 @@ fn detect_bible_references(
         let end = reference.verse_end.unwrap_or(i64::MAX);
         let mut statement = db.prepare("SELECT verse_number,text FROM bible_verses WHERE translation_id=?1 AND book_number=?2 AND chapter_number=?3 AND verse_number BETWEEN ?4 AND ?5 ORDER BY verse_number LIMIT 251")
             .map_err(db_error)?;
-        let verses = statement.query_map(params![translation_id,reference.book_number,reference.chapter_number,start,end], |row| Ok(VerseItem {
-            verse_number: row.get(0)?, text: row.get(1)?,
-        })).map_err(db_error)?.collect::<Result<Vec<_>, _>>().map_err(db_error)?;
+        let verses = statement
+            .query_map(
+                params![
+                    translation_id,
+                    reference.book_number,
+                    reference.chapter_number,
+                    start,
+                    end
+                ],
+                |row| {
+                    Ok(VerseItem {
+                        verse_number: row.get(0)?,
+                        text: row.get(1)?,
+                    })
+                },
+            )
+            .map_err(db_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_error)?;
         if verses.is_empty() || verses.len() > 250 {
             continue;
         }
-        if reference.verse_start.is_some_and(|verse| verses.first().is_none_or(|item| item.verse_number != verse)) {
+        if reference
+            .verse_start
+            .is_some_and(|verse| verses.first().is_none_or(|item| item.verse_number != verse))
+        {
             continue;
         }
-        if reference.verse_end.is_some_and(|last| verses.last().is_none_or(|item| item.verse_number < last)) {
+        if reference
+            .verse_end
+            .is_some_and(|last| verses.last().is_none_or(|item| item.verse_number < last))
+        {
             continue;
         }
-        if total_verses + verses.len() > 500 { break; }
+        if total_verses + verses.len() > 500 {
+            break;
+        }
         total_verses += verses.len();
         let label = match (reference.verse_start, reference.verse_end) {
-            (Some(first), Some(last)) if first == last => format!("{} {}:{}", reference.book_name, reference.chapter_number, first),
-            (Some(first), Some(last)) => format!("{} {}:{}-{}", reference.book_name, reference.chapter_number, first, last),
+            (Some(first), Some(last)) if first == last => format!(
+                "{} {}:{}",
+                reference.book_name, reference.chapter_number, first
+            ),
+            (Some(first), Some(last)) => format!(
+                "{} {}:{}-{}",
+                reference.book_name, reference.chapter_number, first, last
+            ),
             _ => format!("{} {}", reference.book_name, reference.chapter_number),
         };
         candidates.push(DetectedBibleReference {
@@ -700,51 +802,110 @@ fn detect_bible_quotes(
     let db = open_library(&app)?;
     bible_detection::find_quote_matches(&db, &translation_id, &transcript)
         .map_err(|error| format!("Local quotation search error: {error}"))
-        .map(|matches| matches.into_iter().map(|candidate| DetectedBibleReference {
-            reference: format!("{} {}:{}", candidate.book_name, candidate.chapter_number, candidate.verse_number),
-            translation_id: translation_id.clone(),
-            book_number: candidate.book_number,
-            book_name: candidate.book_name,
-            chapter_number: candidate.chapter_number,
-            detection_method: "quotation".into(),
-            match_score: Some(candidate.score),
-            verses: vec![VerseItem { verse_number: candidate.verse_number, text: candidate.text }],
-        }).collect())
+        .map(|matches| {
+            matches
+                .into_iter()
+                .map(|candidate| DetectedBibleReference {
+                    reference: format!(
+                        "{} {}:{}",
+                        candidate.book_name, candidate.chapter_number, candidate.verse_number
+                    ),
+                    translation_id: translation_id.clone(),
+                    book_number: candidate.book_number,
+                    book_name: candidate.book_name,
+                    chapter_number: candidate.chapter_number,
+                    detection_method: "quotation".into(),
+                    match_score: Some(candidate.score),
+                    verses: vec![VerseItem {
+                        verse_number: candidate.verse_number,
+                        text: candidate.text,
+                    }],
+                })
+                .collect()
+        })
 }
 
-fn read_resource_request<T: for<'de> Deserialize<'de>>(request: &Request<'_>, label: &str, max_bytes: Option<usize>) -> Result<T, String> {
+fn read_resource_request<T: for<'de> Deserialize<'de>>(
+    request: &Request<'_>,
+    label: &str,
+    max_bytes: Option<usize>,
+) -> Result<T, String> {
     let bytes = match request.body() {
         InvokeBody::Raw(bytes) => bytes.as_slice(),
-        InvokeBody::Json(_) => return Err(format!("Choose the {label} files again; their contents were not received.")),
+        InvokeBody::Json(_) => {
+            return Err(format!(
+                "Choose the {label} files again; their contents were not received."
+            ));
+        }
     };
-    if bytes.is_empty() { return Err(format!("The selected {label} import is empty.")); }
-    if max_bytes.is_some_and(|limit| bytes.len() > limit) { return Err(format!("The selected {label} resources exceed the 64 MB import limit.")); }
-    serde_json::from_slice(bytes).map_err(|_| format!("The selected {label} data could not be read."))
+    if bytes.is_empty() {
+        return Err(format!("The selected {label} import is empty."));
+    }
+    if max_bytes.is_some_and(|limit| bytes.len() > limit) {
+        return Err(format!(
+            "The selected {label} resources exceed the 64 MB import limit."
+        ));
+    }
+    serde_json::from_slice(bytes)
+        .map_err(|_| format!("The selected {label} data could not be read."))
 }
 
 #[tauri::command]
-fn import_bible_resources(app: tauri::AppHandle, request: Request<'_>) -> Result<ResourceImportSummary, String> {
-    let request: BibleImportRequest = read_resource_request(&request, "Bible", Some(64 * 1024 * 1024))?;
+fn import_bible_resources(
+    app: tauri::AppHandle,
+    request: Request<'_>,
+) -> Result<ResourceImportSummary, String> {
+    let request: BibleImportRequest =
+        read_resource_request(&request, "Bible", Some(64 * 1024 * 1024))?;
     let id = request.id.trim().to_ascii_uppercase();
     let name = request.name.trim();
     let language = request.language.trim();
-    if id.is_empty() || id.len() > 24 || !id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') {
+    if id.is_empty()
+        || id.len() > 24
+        || !id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+    {
         return Err("Enter a translation code (1–24 letters, numbers, or hyphens).".into());
     }
-    if name.is_empty() || name.chars().count() > 100 || language.is_empty() || language.len() > 16 { return Err("Enter a translation name and language code.".into()); }
-    if request.files.len() > 300 || request.files.iter().any(|file| file.content.len() > 8 * 1024 * 1024) { return Err("Choose up to 300 Bible files, each smaller than 8 MB.".into()); }
-    let files: Vec<_> = request.files.into_iter().map(|file| (file.filename, file.content)).collect();
+    if name.is_empty() || name.chars().count() > 100 || language.is_empty() || language.len() > 16 {
+        return Err("Enter a translation name and language code.".into());
+    }
+    if request.files.len() > 300
+        || request
+            .files
+            .iter()
+            .any(|file| file.content.len() > 8 * 1024 * 1024)
+    {
+        return Err("Choose up to 300 Bible files, each smaller than 8 MB.".into());
+    }
+    let files: Vec<_> = request
+        .files
+        .into_iter()
+        .map(|file| (file.filename, file.content))
+        .collect();
     let books = resource_import::parse_bible_files(&files)?;
     let mut db = open_library(&app)?;
     let tx = db.transaction().map_err(db_error)?;
-    let in_use: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM presentation_items WHERE translation_id=?1)", [&id], |row| row.get(0)).map_err(db_error)?;
-    if in_use { return Err("This Bible version is used by a saved presentation. Remove those Scripture slides before replacing the version.".into()); }
+    let in_use: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM presentation_items WHERE translation_id=?1)",
+            [&id],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    if in_use {
+        return Err("This Bible version is used by a saved presentation. Remove those Scripture slides before replacing the version.".into());
+    }
     tx.execute("INSERT INTO translations(id,name,language,source_status) VALUES (?1,?2,?3,'imported') ON CONFLICT(id) DO UPDATE SET name=excluded.name,language=excluded.language,source_status='imported'", params![id,name,language]).map_err(db_error)?;
-    tx.execute("DELETE FROM bible_books WHERE translation_id=?1", [&id]).map_err(db_error)?;
+    tx.execute("DELETE FROM bible_books WHERE translation_id=?1", [&id])
+        .map_err(db_error)?;
     let mut chapters = 0usize;
     let mut verses = 0usize;
     for book in &books {
-        tx.execute("INSERT INTO bible_books(translation_id,book_number,name) VALUES (?1,?2,?3)", params![id,book.number,book.name]).map_err(db_error)?;
+        tx.execute(
+            "INSERT INTO bible_books(translation_id,book_number,name) VALUES (?1,?2,?3)",
+            params![id, book.number, book.name],
+        )
+        .map_err(db_error)?;
         for (chapter_number, chapter_verses) in &book.chapters {
             tx.execute("INSERT INTO bible_chapters(translation_id,book_number,chapter_number) VALUES (?1,?2,?3)", params![id,book.number,chapter_number]).map_err(db_error)?;
             chapters += 1;
@@ -755,38 +916,74 @@ fn import_bible_resources(app: tauri::AppHandle, request: Request<'_>) -> Result
         }
     }
     tx.commit().map_err(db_error)?;
-    Ok(ResourceImportSummary { imported: books.len(), skipped: 0, detail: format!("Imported {name}: {} books, {chapters} chapters and {verses} verses.", books.len()) })
+    Ok(ResourceImportSummary {
+        imported: books.len(),
+        skipped: 0,
+        detail: format!(
+            "Imported {name}: {} books, {chapters} chapters and {verses} verses.",
+            books.len()
+        ),
+    })
 }
 
 #[tauri::command]
-fn import_lyrics_resources(app: tauri::AppHandle, request: Request<'_>) -> Result<ResourceImportSummary, String> {
+fn import_lyrics_resources(
+    app: tauri::AppHandle,
+    request: Request<'_>,
+) -> Result<ResourceImportSummary, String> {
     let request: LyricsImportRequest = read_resource_request(&request, "lyrics", None)?;
 
-    let files: Vec<_> = request.files.into_iter().map(|file| (file.filename, file.content)).collect();
+    let files: Vec<_> = request
+        .files
+        .into_iter()
+        .map(|file| (file.filename, file.content))
+        .collect();
     let songs = resource_import::parse_lyrics_files(&files, &request.category)?;
     let mut db = open_library(&app)?;
     let tx = db.transaction().map_err(db_error)?;
     let (imported, skipped) = persist_lyrics_resources(&tx, &songs)?;
     tx.commit().map_err(db_error)?;
-    Ok(ResourceImportSummary { imported, skipped, detail: format!("Imported {imported} lyrics resources; skipped {skipped} duplicates or empty items.") })
+    Ok(ResourceImportSummary {
+        imported,
+        skipped,
+        detail: format!(
+            "Imported {imported} lyrics resources; skipped {skipped} duplicates or empty items."
+        ),
+    })
 }
 
-fn persist_lyrics_resources(tx: &Transaction<'_>, songs: &[resource_import::ParsedSong]) -> Result<(usize, usize), String> {
+fn persist_lyrics_resources(
+    tx: &Transaction<'_>,
+    songs: &[resource_import::ParsedSong],
+) -> Result<(usize, usize), String> {
     let mut imported = 0;
     let mut skipped = 0;
     let mut insert_song = tx.prepare_cached("INSERT OR IGNORE INTO songs(id,title,authors,copyright,category,source_file) VALUES (?1,?2,?3,?4,?5,?6)").map_err(db_error)?;
     let mut insert_section = tx.prepare_cached("INSERT INTO song_sections(song_id,position,section_type,label,lyrics) VALUES (?1,?2,?3,?4,?5)").map_err(db_error)?;
-    let mut insert_theme = tx.prepare_cached("INSERT OR IGNORE INTO song_themes(song_id,theme) VALUES (?1,?2)").map_err(db_error)?;
+    let mut insert_theme = tx
+        .prepare_cached("INSERT OR IGNORE INTO song_themes(song_id,theme) VALUES (?1,?2)")
+        .map_err(db_error)?;
     for song in songs {
-        if song.sections.is_empty() { skipped += 1; continue; }
-        let lyric_bytes = song.sections.iter().map(|section| section.2.len()).sum::<usize>();
-        let mut stable_content = String::with_capacity(song.title.len() + song.authors.len() + lyric_bytes + song.sections.len() + 2);
+        if song.sections.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        let lyric_bytes = song
+            .sections
+            .iter()
+            .map(|section| section.2.len())
+            .sum::<usize>();
+        let mut stable_content = String::with_capacity(
+            song.title.len() + song.authors.len() + lyric_bytes + song.sections.len() + 2,
+        );
         stable_content.push_str(&song.title);
         stable_content.push('\0');
         stable_content.push_str(&song.authors);
         stable_content.push('\0');
         for (index, section) in song.sections.iter().enumerate() {
-            if index > 0 { stable_content.push('\n'); }
+            if index > 0 {
+                stable_content.push('\n');
+            }
             stable_content.push_str(&section.2);
         }
         let digest = Sha256::digest(stable_content.as_bytes());
@@ -797,12 +994,33 @@ fn persist_lyrics_resources(tx: &Transaction<'_>, songs: &[resource_import::Pars
             id.push(LOWER_HEX[(*byte >> 4) as usize] as char);
             id.push(LOWER_HEX[(*byte & 0x0f) as usize] as char);
         }
-        let source_file = format!("resource-import-{}", id.strip_prefix("import:").unwrap_or(&id));
-        if insert_song.execute(params![id,song.title,song.authors,song.copyright,song.category,source_file]).map_err(db_error)? == 0 { skipped += 1; continue; }
-        for (position, (section_type, label, lyrics)) in song.sections.iter().enumerate() {
-            insert_section.execute(params![id,position as i64,section_type,label,lyrics]).map_err(db_error)?;
+        let source_file = format!(
+            "resource-import-{}",
+            id.strip_prefix("import:").unwrap_or(&id)
+        );
+        if insert_song
+            .execute(params![
+                id,
+                song.title,
+                song.authors,
+                song.copyright,
+                song.category,
+                source_file
+            ])
+            .map_err(db_error)?
+            == 0
+        {
+            skipped += 1;
+            continue;
         }
-        for theme in &song.themes { insert_theme.execute(params![id,theme]).map_err(db_error)?; }
+        for (position, (section_type, label, lyrics)) in song.sections.iter().enumerate() {
+            insert_section
+                .execute(params![id, position as i64, section_type, label, lyrics])
+                .map_err(db_error)?;
+        }
+        for theme in &song.themes {
+            insert_theme.execute(params![id, theme]).map_err(db_error)?;
+        }
         imported += 1;
     }
     Ok((imported, skipped))
@@ -826,10 +1044,13 @@ mod lyrics_import_profile_tests {
         let tx = db.transaction().unwrap();
         assert_eq!(persist_lyrics_resources(&tx, &songs).unwrap(), (1, 2));
         tx.commit().unwrap();
-        let (songs_count, sections_count): (i64, i64) = db.query_row(
-            "SELECT (SELECT COUNT(*) FROM songs),(SELECT COUNT(*) FROM song_sections)", [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).unwrap();
+        let (songs_count, sections_count): (i64, i64) = db
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM songs),(SELECT COUNT(*) FROM song_sections)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
         assert_eq!((songs_count, sections_count), (1, 1));
     }
 
@@ -860,18 +1081,38 @@ mod lyrics_import_profile_tests {
 }
 
 #[tauri::command(async)]
-fn import_media_file(app: tauri::AppHandle, media_stream: tauri::State<'_, media_stream::MediaStreamState>, request: Request<'_>) -> Result<MediaFileSummary, String> {
+fn import_media_file(
+    app: tauri::AppHandle,
+    media_stream: tauri::State<'_, media_stream::MediaStreamState>,
+    request: Request<'_>,
+) -> Result<MediaFileSummary, String> {
     let packet = match request.body() {
         InvokeBody::Raw(bytes) => bytes.as_slice(),
-        InvokeBody::Json(_) => return Err("Choose the media again; its binary data was not received.".into()),
+        InvokeBody::Json(_) => {
+            return Err("Choose the media again; its binary data was not received.".into());
+        }
     };
     if packet.len() < 3 || packet.len() > MAX_VIDEO_BYTES + 512 {
-        return Err("Choose a non-empty image smaller than 25 MB or video smaller than 250 MB.".into());
+        return Err(
+            "Choose a non-empty image smaller than 25 MB or video smaller than 250 MB.".into(),
+        );
     }
     let (input_name, bytes) = if let Some(header) = request.headers().get("x-bibleshow-filename") {
-        let encoded = header.to_str().map_err(|_| "The media filename is invalid.".to_string())?;
-        let filename = percent_decode_str(encoded).decode_utf8().map_err(|_| "The media filename is not valid UTF-8.".to_string())?.into_owned();
-        if filename.is_empty() || filename.len() > 510 || filename.chars().any(|character| character.is_control() || character == '/' || character == '\\') { return Err("The selected media has an invalid filename.".into()); }
+        let encoded = header
+            .to_str()
+            .map_err(|_| "The media filename is invalid.".to_string())?;
+        let filename = percent_decode_str(encoded)
+            .decode_utf8()
+            .map_err(|_| "The media filename is not valid UTF-8.".to_string())?
+            .into_owned();
+        if filename.is_empty()
+            || filename.len() > 510
+            || filename
+                .chars()
+                .any(|character| character.is_control() || character == '/' || character == '\\')
+        {
+            return Err("The selected media has an invalid filename.".into());
+        }
         (filename, packet)
     } else {
         // Accept the legacy payload format so older frontend builds can still import media.
@@ -879,24 +1120,73 @@ fn import_media_file(app: tauri::AppHandle, media_stream: tauri::State<'_, media
         if name_length == 0 || name_length > 510 || packet.len() <= name_length + 2 {
             return Err("The selected media has an invalid filename or empty file.".into());
         }
-        let filename = std::str::from_utf8(&packet[2..2 + name_length]).map_err(|_| "The media filename is not valid UTF-8.".to_string())?.to_string();
+        let filename = std::str::from_utf8(&packet[2..2 + name_length])
+            .map_err(|_| "The media filename is not valid UTF-8.".to_string())?
+            .to_string();
         (filename, &packet[2 + name_length..])
     };
-    if bytes.is_empty() { return Err("The selected media file is empty.".into()); }
-    let (media_type, extension, mime_type) = detect_media_type(bytes).ok_or_else(|| "This media format is not supported. Choose PNG, JPEG, GIF, WebP, MP4, or WebM.".to_string())?;
-    if media_type == "image" && bytes.len() > MAX_IMAGE_BYTES { return Err("Choose an image smaller than 25 MB.".into()); }
-    if media_type == "video" && bytes.len() > MAX_VIDEO_BYTES { return Err("Choose a video smaller than 250 MB.".into()); }
-    let digest = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let original_name = PathBuf::from(input_name).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let stem = PathBuf::from(&original_name).file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let safe_stem = stem.chars().filter(|character| character.is_ascii_alphanumeric() || *character == '-' || *character == '_' || *character == ' ').take(100).collect::<String>().trim().to_string();
-    let fallback = if media_type == "video" { "Video" } else { "Image" };
-    let filename = format!("{}.{}", if safe_stem.is_empty() { format!("{fallback}-{}", &digest[..8]) } else { safe_stem }, extension);
-    let app_data = app.path().app_data_dir().map_err(|error| format!("Could not locate BibleShow's media folder: {error}"))?;
+    if bytes.is_empty() {
+        return Err("The selected media file is empty.".into());
+    }
+    let (media_type, extension, mime_type) = detect_media_type(bytes).ok_or_else(|| {
+        "This media format is not supported. Choose PNG, JPEG, GIF, WebP, MP4, or WebM.".to_string()
+    })?;
+    if media_type == "image" && bytes.len() > MAX_IMAGE_BYTES {
+        return Err("Choose an image smaller than 25 MB.".into());
+    }
+    if media_type == "video" && bytes.len() > MAX_VIDEO_BYTES {
+        return Err("Choose a video smaller than 250 MB.".into());
+    }
+    let digest = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let original_name = PathBuf::from(input_name)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = PathBuf::from(&original_name)
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let safe_stem = stem
+        .chars()
+        .filter(|character| {
+            character.is_ascii_alphanumeric()
+                || *character == '-'
+                || *character == '_'
+                || *character == ' '
+        })
+        .take(100)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let fallback = if media_type == "video" {
+        "Video"
+    } else {
+        "Image"
+    };
+    let filename = format!(
+        "{}.{}",
+        if safe_stem.is_empty() {
+            format!("{fallback}-{}", &digest[..8])
+        } else {
+            safe_stem
+        },
+        extension
+    );
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Could not locate BibleShow's media folder: {error}"))?;
     let media_dir = app_data.join("media");
-    fs::create_dir_all(&media_dir).map_err(|error| format!("Could not create BibleShow's media folder: {error}"))?;
+    fs::create_dir_all(&media_dir)
+        .map_err(|error| format!("Could not create BibleShow's media folder: {error}"))?;
     let local_path = media_dir.join(format!("{digest}.{extension}"));
-    let stored_bytes = local_path.metadata().map(|metadata| metadata.len()).unwrap_or_default();
+    let stored_bytes = local_path
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or_default();
     if stored_bytes != bytes.len() as u64 {
         let temporary_path = media_dir.join(format!(".{digest}.tmp-{}", uuid::Uuid::new_v4()));
         if let Err(error) = fs::write(&temporary_path, bytes) {
@@ -904,7 +1194,8 @@ fn import_media_file(app: tauri::AppHandle, media_stream: tauri::State<'_, media
             return Err(format!("Could not store this media in BibleShow: {error}"));
         }
         if local_path.exists() {
-            fs::remove_file(&local_path).map_err(|error| format!("Could not replace an incomplete media file: {error}"))?;
+            fs::remove_file(&local_path)
+                .map_err(|error| format!("Could not replace an incomplete media file: {error}"))?;
         }
         if let Err(error) = fs::rename(&temporary_path, &local_path) {
             let _ = fs::remove_file(&temporary_path);
@@ -920,38 +1211,90 @@ fn import_media_file(app: tauri::AppHandle, media_stream: tauri::State<'_, media
     }
     let playback_url = if media_type == "video" {
         Some(media_stream.url_for(&digest, local_path.clone(), mime_type)?)
-    } else { None };
-    Ok(MediaFileSummary { id: digest, filename, media_type: media_type.into(), mime_type: mime_type.into(), local_path: local_path_string, file_size: bytes.len() as u64, playback_url })
+    } else {
+        None
+    };
+    Ok(MediaFileSummary {
+        id: digest,
+        filename,
+        media_type: media_type.into(),
+        mime_type: mime_type.into(),
+        local_path: local_path_string,
+        file_size: bytes.len() as u64,
+        playback_url,
+    })
 }
 
 fn detect_media_type(bytes: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { Some(("image", "png", "image/png")) }
-    else if bytes.starts_with(b"\xff\xd8\xff") { Some(("image", "jpg", "image/jpeg")) }
-    else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") { Some(("image", "gif", "image/gif")) }
-    else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" { Some(("image", "webp", "image/webp")) }
-    else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" { Some(("video", "mp4", "video/mp4")) }
-    else if bytes.starts_with(b"\x1a\x45\xdf\xa3") { Some(("video", "webm", "video/webm")) }
-    else { None }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(("image", "png", "image/png"))
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some(("image", "jpg", "image/jpeg"))
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(("image", "gif", "image/gif"))
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(("image", "webp", "image/webp"))
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        Some(("video", "mp4", "video/mp4"))
+    } else if bytes.starts_with(b"\x1a\x45\xdf\xa3") {
+        Some(("video", "webm", "video/webm"))
+    } else {
+        None
+    }
 }
 
 #[tauri::command]
-fn get_media_files(app: tauri::AppHandle, media_stream: tauri::State<'_, media_stream::MediaStreamState>) -> Result<Vec<MediaFileSummary>, String> {
-    if !database_path(&app)?.exists() { return Ok(Vec::new()); }
+fn get_media_files(
+    app: tauri::AppHandle,
+    media_stream: tauri::State<'_, media_stream::MediaStreamState>,
+) -> Result<Vec<MediaFileSummary>, String> {
+    if !database_path(&app)?.exists() {
+        return Ok(Vec::new());
+    }
     let db = open_library(&app)?;
     let mut query = db.prepare("SELECT id,filename,media_type,mime_type,local_path,file_size FROM media_files UNION ALL SELECT id,filename,'video',mime_type,local_path,file_size FROM video_files ORDER BY filename COLLATE NOCASE").map_err(db_error)?;
-    let mut files = query.query_map([], |row| Ok(MediaFileSummary { id: row.get(0)?, filename: row.get(1)?, media_type: row.get(2)?, mime_type: row.get(3)?, local_path: row.get(4)?, file_size: row.get::<_,i64>(5)? as u64, playback_url: None })).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
+    let mut files = query
+        .query_map([], |row| {
+            Ok(MediaFileSummary {
+                id: row.get(0)?,
+                filename: row.get(1)?,
+                media_type: row.get(2)?,
+                mime_type: row.get(3)?,
+                local_path: row.get(4)?,
+                file_size: row.get::<_, i64>(5)? as u64,
+                playback_url: None,
+            })
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)?;
     for file in &mut files {
         if file.media_type == "video" {
-            file.playback_url = media_stream.url_for(&file.id, PathBuf::from(&file.local_path), &file.mime_type).ok();
+            file.playback_url = media_stream
+                .url_for(&file.id, PathBuf::from(&file.local_path), &file.mime_type)
+                .ok();
         }
     }
     Ok(files)
 }
 
 #[tauri::command]
-fn rename_media_file(app: tauri::AppHandle, media_id: String, filename: String) -> Result<MediaFileSummary, String> {
+fn rename_media_file(
+    app: tauri::AppHandle,
+    media_id: String,
+    filename: String,
+) -> Result<MediaFileSummary, String> {
     let filename = filename.trim();
-    if filename.is_empty() || filename.len() > 510 || filename.chars().any(|character| character.is_control() || character == '/' || character == '\\') || PathBuf::from(filename).file_name().and_then(|name| name.to_str()) != Some(filename) {
+    if filename.is_empty()
+        || filename.len() > 510
+        || filename
+            .chars()
+            .any(|character| character.is_control() || character == '/' || character == '\\')
+        || PathBuf::from(filename)
+            .file_name()
+            .and_then(|name| name.to_str())
+            != Some(filename)
+    {
         return Err("Enter a valid filename without a folder path.".into());
     }
     let db = open_library(&app)?;
@@ -965,14 +1308,36 @@ fn rename_media_file(app: tauri::AppHandle, media_id: String, filename: String) 
     };
     let old_path = PathBuf::from(&old_filename);
     let new_path = PathBuf::from(filename);
-    let old_extension = old_path.extension().and_then(|extension| extension.to_str()).unwrap_or_default();
-    let new_extension = new_path.extension().and_then(|extension| extension.to_str()).unwrap_or_default();
+    let old_extension = old_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default();
+    let new_extension = new_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default();
     if !old_extension.eq_ignore_ascii_case(new_extension) {
         return Err("Keep the original file extension when renaming media.".into());
     }
-    let table = if media_type == "image" { "media_files" } else { "video_files" };
-    db.execute(&format!("UPDATE {table} SET filename=?1 WHERE id=?2"), params![filename, media_id]).map_err(db_error)?;
-    Ok(MediaFileSummary { id: media_id, filename: filename.to_string(), media_type, mime_type, local_path, file_size: file_size.max(0) as u64, playback_url: None })
+    let table = if media_type == "image" {
+        "media_files"
+    } else {
+        "video_files"
+    };
+    db.execute(
+        &format!("UPDATE {table} SET filename=?1 WHERE id=?2"),
+        params![filename, media_id],
+    )
+    .map_err(db_error)?;
+    Ok(MediaFileSummary {
+        id: media_id,
+        filename: filename.to_string(),
+        media_type,
+        mime_type,
+        local_path,
+        file_size: file_size.max(0) as u64,
+        playback_url: None,
+    })
 }
 
 #[tauri::command]
@@ -987,44 +1352,94 @@ fn delete_media_file(app: tauri::AppHandle, media_id: String) -> Result<(), Stri
     let Some((media_type, local_path)) = existing else {
         return Err("This media file is no longer in the library.".into());
     };
-    let media_root = app.path().app_data_dir().map_err(|error| format!("Could not locate BibleShow's media folder: {error}"))?.join("media");
+    let media_root = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Could not locate BibleShow's media folder: {error}"))?
+        .join("media");
     let path = PathBuf::from(&local_path);
     if path.parent() != Some(media_root.as_path()) {
-        return Err("The stored media path is outside BibleShow's media folder, so the file was kept.".into());
+        return Err(
+            "The stored media path is outside BibleShow's media folder, so the file was kept."
+                .into(),
+        );
     }
-    let used_by_presentation: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM presentation_items WHERE media_id=?1)", [&media_id], |row| row.get(0)).map_err(db_error)?;
+    let used_by_presentation: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM presentation_items WHERE media_id=?1)",
+            [&media_id],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
     if used_by_presentation {
         return Err("This media is used in a saved presentation. Remove those saved slides before deleting the file.".into());
     }
-    let table = if media_type == "image" { "media_files" } else { "video_files" };
-    if tx.execute(&format!("DELETE FROM {table} WHERE id=?1"), [&media_id]).map_err(db_error)? == 0 {
+    let table = if media_type == "image" {
+        "media_files"
+    } else {
+        "video_files"
+    };
+    if tx
+        .execute(&format!("DELETE FROM {table} WHERE id=?1"), [&media_id])
+        .map_err(db_error)?
+        == 0
+    {
         return Err("This media file is no longer in the library.".into());
     }
     tx.commit().map_err(db_error)?;
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("Media was removed from the library, but its stored file could not be deleted: {error}")),
+        Err(error) => Err(format!(
+            "Media was removed from the library, but its stored file could not be deleted: {error}"
+        )),
     }
 }
 
 #[tauri::command]
 fn get_available_displays(app: tauri::AppHandle) -> Result<Vec<DisplaySummary>, String> {
-    let monitors = app.available_monitors().map_err(|error| format!("Could not read connected displays: {error}"))?;
+    let monitors = app
+        .available_monitors()
+        .map_err(|error| format!("Could not read connected displays: {error}"))?;
     let primary = app.primary_monitor().ok().flatten();
-    monitors.into_iter().enumerate().map(|(index, monitor)| {
-        let position = monitor.position();
-        let size = monitor.size();
-        let name = monitor.name().cloned().unwrap_or_else(|| format!("Display {}", index + 1));
-        let is_primary = primary.as_ref().is_some_and(|item| monitor_id(item) == monitor_id(&monitor));
-        Ok(DisplaySummary { index, id: monitor_id(&monitor), name, x: position.x, y: position.y, width: size.width, height: size.height, is_primary })
-    }).collect()
+    monitors
+        .into_iter()
+        .enumerate()
+        .map(|(index, monitor)| {
+            let position = monitor.position();
+            let size = monitor.size();
+            let name = monitor
+                .name()
+                .cloned()
+                .unwrap_or_else(|| format!("Display {}", index + 1));
+            let is_primary = primary
+                .as_ref()
+                .is_some_and(|item| monitor_id(item) == monitor_id(&monitor));
+            Ok(DisplaySummary {
+                index,
+                id: monitor_id(&monitor),
+                name,
+                x: position.x,
+                y: position.y,
+                width: size.width,
+                height: size.height,
+                is_primary,
+            })
+        })
+        .collect()
 }
 
 fn monitor_id(monitor: &tauri::Monitor) -> String {
     let position = monitor.position();
     let size = monitor.size();
-    format!("{}@{},{}:{}x{}", monitor.name().map(String::as_str).unwrap_or(""), position.x, position.y, size.width, size.height)
+    format!(
+        "{}@{},{}:{}x{}",
+        monitor.name().map(String::as_str).unwrap_or(""),
+        position.x,
+        position.y,
+        size.width,
+        size.height
+    )
 }
 
 fn monitor_is_primary(monitor: &tauri::Monitor, primary: Option<&tauri::Monitor>) -> bool {
@@ -1032,7 +1447,11 @@ fn monitor_is_primary(monitor: &tauri::Monitor, primary: Option<&tauri::Monitor>
 }
 
 #[tauri::command]
-fn connect_live_feed(app: tauri::AppHandle, state: tauri::State<'_, live_feed::LiveFeedState>, source_url: String) -> Result<live_feed::LiveFeedInfo, String> {
+fn connect_live_feed(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, live_feed::LiveFeedState>,
+    source_url: String,
+) -> Result<live_feed::LiveFeedInfo, String> {
     live_feed::connect(&app, &state, source_url)
 }
 
@@ -1042,12 +1461,18 @@ fn stop_live_feed(state: tauri::State<'_, live_feed::LiveFeedState>) {
 }
 
 #[tauri::command]
-fn set_audience_window_visible(app: tauri::AppHandle, visible: bool, display_id: Option<String>) -> Result<(), String> {
+fn set_audience_window_visible(
+    app: tauri::AppHandle,
+    visible: bool,
+    display_id: Option<String>,
+) -> Result<(), String> {
     let window = app
         .get_webview_window("audience")
         .ok_or_else(|| "The audience output window is not available.".to_string())?;
     if visible {
-        let monitors = app.available_monitors().map_err(|error| format!("Could not read connected displays: {error}"))?;
+        let monitors = app
+            .available_monitors()
+            .map_err(|error| format!("Could not read connected displays: {error}"))?;
         let primary = app.primary_monitor().ok().flatten();
         let monitor = display_id.as_deref()
             .and_then(|id| monitors.iter().find(|item| monitor_id(item) == id))
@@ -1061,10 +1486,16 @@ fn set_audience_window_visible(app: tauri::AppHandle, visible: bool, display_id:
                 position.y as f64,
             ))
             .map_err(|error| format!("Could not use fullscreen audience output: {error}"))?;
-        window.show().map_err(|error| format!("Could not open audience output: {error}"))?;
+        window
+            .show()
+            .map_err(|error| format!("Could not open audience output: {error}"))?;
     } else {
-        window.set_fullscreen(false).map_err(|error| format!("Could not exit audience fullscreen: {error}"))?;
-        window.hide().map_err(|error| format!("Could not close audience output: {error}"))?;
+        window
+            .set_fullscreen(false)
+            .map_err(|error| format!("Could not exit audience fullscreen: {error}"))?;
+        window
+            .hide()
+            .map_err(|error| format!("Could not close audience output: {error}"))?;
     }
     Ok(())
 }
@@ -1169,7 +1600,9 @@ fn save_song(
 ) -> Result<SongDetail, String> {
     let mut db = open_library(&app)?;
     let tx = db.transaction().map_err(db_error)?;
-    let id = save_song_record(&tx, song_id, &title, &authors, &copyright, &category, sections)?;
+    let id = save_song_record(
+        &tx, song_id, &title, &authors, &copyright, &category, sections,
+    )?;
     tx.commit().map_err(db_error)?;
     get_song_detail(app, id)
 }
@@ -1194,14 +1627,17 @@ fn save_song_record(
     if sections.len() > 100 {
         return Err("A song can contain up to 100 lyric sections.".into());
     }
-    let sections = sections.into_iter().filter_map(|section| {
-        let lyrics = section.lyrics.trim().to_string();
-        (!lyrics.is_empty()).then_some(SongSectionInput {
-            section_type: section.section_type,
-            label: section.label.trim().to_string(),
-            lyrics,
+    let sections = sections
+        .into_iter()
+        .filter_map(|section| {
+            let lyrics = section.lyrics.trim().to_string();
+            (!lyrics.is_empty()).then_some(SongSectionInput {
+                section_type: section.section_type,
+                label: section.label.trim().to_string(),
+                lyrics,
+            })
         })
-    }).collect::<Vec<_>>();
+        .collect::<Vec<_>>();
     if sections.is_empty() {
         return Err("Add at least one non-empty verse, chorus or other lyric section.".into());
     }
@@ -1209,17 +1645,31 @@ fn save_song_record(
         if section.lyrics.chars().count() > 4_000 {
             return Err("Each lyric section must be 4,000 characters or fewer.".into());
         }
-        if !["verse", "chorus", "bridge", "pre-chorus", "intro", "outro", "section"].contains(&section.section_type.as_str()) {
+        if ![
+            "verse",
+            "chorus",
+            "bridge",
+            "pre-chorus",
+            "intro",
+            "outro",
+            "section",
+        ]
+        .contains(&section.section_type.as_str())
+        {
             return Err("Choose a valid lyric section type.".into());
         }
     }
 
     let id = if let Some(id) = song_id {
-        let changed = tx.execute(
-            "UPDATE songs SET title=?1,authors=?2,copyright=?3,category=?4 WHERE id=?5",
-            params![title,authors.trim(),copyright.trim(),category,id],
-        ).map_err(db_error)?;
-        if changed == 0 { return Err("That song is no longer in the library.".into()); }
+        let changed = tx
+            .execute(
+                "UPDATE songs SET title=?1,authors=?2,copyright=?3,category=?4 WHERE id=?5",
+                params![title, authors.trim(), copyright.trim(), category, id],
+            )
+            .map_err(db_error)?;
+        if changed == 0 {
+            return Err("That song is no longer in the library.".into());
+        }
         id
     } else {
         let id = format!("manual:{}", uuid::Uuid::new_v4());
@@ -1230,30 +1680,55 @@ fn save_song_record(
         id
     };
 
-    let old_count: i64 = tx.query_row("SELECT COUNT(*) FROM song_sections WHERE song_id=?1", [&id], |row| row.get(0)).map_err(db_error)?;
+    let old_count: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM song_sections WHERE song_id=?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
     for (position, section) in sections.iter().enumerate() {
         let label = if section.label.is_empty() {
-            if section.section_type == "verse" { format!("Verse {}", position + 1) }
-            else { section.section_type.replace('-', " ").to_ascii_uppercase() }
-        } else { section.label.clone() };
+            if section.section_type == "verse" {
+                format!("Verse {}", position + 1)
+            } else {
+                section.section_type.replace('-', " ").to_ascii_uppercase()
+            }
+        } else {
+            section.label.clone()
+        };
         tx.execute(
             "INSERT INTO song_sections(song_id,position,section_type,label,lyrics) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(song_id,position) DO UPDATE SET section_type=excluded.section_type,label=excluded.label,lyrics=excluded.lyrics",
             params![id,position as i64,section.section_type,label,section.lyrics],
         ).map_err(db_error)?;
     }
     if old_count > sections.len() as i64 {
-        tx.execute("DELETE FROM presentation_items WHERE song_id=?1 AND section_index>=?2", params![id,sections.len() as i64]).map_err(db_error)?;
-        tx.execute("DELETE FROM song_sections WHERE song_id=?1 AND position>=?2", params![id,sections.len() as i64]).map_err(db_error)?;
+        tx.execute(
+            "DELETE FROM presentation_items WHERE song_id=?1 AND section_index>=?2",
+            params![id, sections.len() as i64],
+        )
+        .map_err(db_error)?;
+        tx.execute(
+            "DELETE FROM song_sections WHERE song_id=?1 AND position>=?2",
+            params![id, sections.len() as i64],
+        )
+        .map_err(db_error)?;
     }
     Ok(id)
 }
 
 fn delete_song_records(tx: &Transaction<'_>, song_ids: &[String]) -> Result<usize, String> {
-    let mut delete_presentation_items = tx.prepare_cached("DELETE FROM presentation_items WHERE song_id=?1").map_err(db_error)?;
-    let mut delete_song = tx.prepare_cached("DELETE FROM songs WHERE id=?1").map_err(db_error)?;
+    let mut delete_presentation_items = tx
+        .prepare_cached("DELETE FROM presentation_items WHERE song_id=?1")
+        .map_err(db_error)?;
+    let mut delete_song = tx
+        .prepare_cached("DELETE FROM songs WHERE id=?1")
+        .map_err(db_error)?;
     let mut deleted = 0;
     for song_id in song_ids {
-        delete_presentation_items.execute([song_id]).map_err(db_error)?;
+        delete_presentation_items
+            .execute([song_id])
+            .map_err(db_error)?;
         deleted += delete_song.execute([song_id]).map_err(db_error)?;
     }
     Ok(deleted)
@@ -1261,11 +1736,19 @@ fn delete_song_records(tx: &Transaction<'_>, song_ids: &[String]) -> Result<usiz
 
 #[tauri::command]
 fn delete_songs(app: tauri::AppHandle, song_ids: Vec<String>) -> Result<usize, String> {
-    let mut ids = song_ids.into_iter().map(|id| id.trim().to_string()).filter(|id| !id.is_empty()).collect::<Vec<_>>();
+    let mut ids = song_ids
+        .into_iter()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect::<Vec<_>>();
     ids.sort();
     ids.dedup();
-    if ids.len() > 1_000 { return Err("Delete up to 1,000 selected songs at a time.".into()); }
-    if ids.is_empty() { return Ok(0); }
+    if ids.len() > 1_000 {
+        return Err("Delete up to 1,000 selected songs at a time.".into());
+    }
+    if ids.is_empty() {
+        return Ok(0);
+    }
     let mut db = open_library(&app)?;
     let tx = db.transaction().map_err(db_error)?;
     let deleted = delete_song_records(&tx, &ids)?;
@@ -1288,31 +1771,58 @@ mod song_library_edit_tests {
     }
 
     fn section(section_type: &str, label: &str, lyrics: &str) -> SongSectionInput {
-        SongSectionInput { section_type: section_type.into(), label: label.into(), lyrics: lyrics.into() }
+        SongSectionInput {
+            section_type: section_type.into(),
+            label: label.into(),
+            lyrics: lyrics.into(),
+        }
     }
 
     #[test]
     fn creates_edits_and_removes_song_sections_safely() {
         let mut db = test_database();
         let tx = db.transaction().unwrap();
-        let id = save_song_record(&tx, None, "  New Song  ", "Writer", "", "song", vec![
-            section("verse", "Verse 1", "First verse"),
-            section("chorus", "Chorus", "Sing together"),
-        ]).unwrap();
-        tx.execute("INSERT INTO presentation_items(song_id,section_index) VALUES (?1,0),(?1,1)", [&id]).unwrap();
+        let id = save_song_record(
+            &tx,
+            None,
+            "  New Song  ",
+            "Writer",
+            "",
+            "song",
+            vec![
+                section("verse", "Verse 1", "First verse"),
+                section("chorus", "Chorus", "Sing together"),
+            ],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO presentation_items(song_id,section_index) VALUES (?1,0),(?1,1)",
+            [&id],
+        )
+        .unwrap();
         tx.commit().unwrap();
 
         let tx = db.transaction().unwrap();
-        let edited_id = save_song_record(&tx, Some(id.clone()), "Revised Song", "Writer", "2026", "hymn", vec![
-            section("verse", "Verse 1", "Updated words"),
-        ]).unwrap();
+        let edited_id = save_song_record(
+            &tx,
+            Some(id.clone()),
+            "Revised Song",
+            "Writer",
+            "2026",
+            "hymn",
+            vec![section("verse", "Verse 1", "Updated words")],
+        )
+        .unwrap();
         assert_eq!(edited_id, id);
         tx.commit().unwrap();
         let (title, category, lyrics): (String, String, String) = db.query_row(
             "SELECT s.title,s.category,ss.lyrics FROM songs s JOIN song_sections ss ON ss.song_id=s.id WHERE s.id=?1 AND ss.position=0",
             [&id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
         ).unwrap();
-        assert_eq!((title.as_str(), category.as_str(), lyrics.as_str()), ("Revised Song", "hymn", "Updated words"));
+        assert_eq!(
+            (title.as_str(), category.as_str(), lyrics.as_str()),
+            ("Revised Song", "hymn", "Updated words")
+        );
         let (section_count, item_count): (i64, i64) = db.query_row(
             "SELECT (SELECT COUNT(*) FROM song_sections WHERE song_id=?1),(SELECT COUNT(*) FROM presentation_items WHERE song_id=?1)",
             [&id], |row| Ok((row.get(0)?,row.get(1)?)),
@@ -1320,9 +1830,14 @@ mod song_library_edit_tests {
         assert_eq!((section_count, item_count), (1, 1));
 
         let tx = db.transaction().unwrap();
-        assert_eq!(delete_song_records(&tx, &[id.clone(), id.clone()]).unwrap(), 1);
+        assert_eq!(
+            delete_song_records(&tx, &[id.clone(), id.clone()]).unwrap(),
+            1
+        );
         tx.commit().unwrap();
-        let song_count: i64 = db.query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0)).unwrap();
+        let song_count: i64 = db
+            .query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(song_count, 0);
     }
 
@@ -1331,7 +1846,9 @@ mod song_library_edit_tests {
         let mut db = test_database();
         let tx = db.transaction().unwrap();
         assert!(save_song_record(&tx, None, "Empty Song", "", "", "song", Vec::new()).is_err());
-        let count: i64 = tx.query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0)).unwrap();
+        let count: i64 = tx
+            .query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(count, 0);
     }
 }
@@ -1348,7 +1865,10 @@ mod presentation_file_tests {
         assert_eq!(presentation_file_type("Notes.odp").unwrap().0, "odp");
         assert!(presentation_file_type("Song.txt").is_none());
         assert!(valid_presentation_signature("pdf", b"%PDF-1.7"));
-        assert!(valid_presentation_signature("ppt", b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1rest"));
+        assert!(valid_presentation_signature(
+            "ppt",
+            b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1rest"
+        ));
         assert!(valid_presentation_signature("pptx", b"PK\x03\x04archive"));
         assert!(!valid_presentation_signature("pdf", b"PK\x03\x04archive"));
     }
@@ -1369,19 +1889,42 @@ mod presentation_file_tests {
         upgrade_presentation_pdf_schema(&tx).unwrap();
         tx.commit().unwrap();
 
-        let (title, body): (String, Option<String>) = db.query_row("SELECT title,body_override FROM presentation_items WHERE id=1", [], |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
-        assert_eq!((title.as_str(), body.as_deref()), ("Existing lyric", Some("Custom text")));
+        let (title, body): (String, Option<String>) = db
+            .query_row(
+                "SELECT title,body_override FROM presentation_items WHERE id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (title.as_str(), body.as_deref()),
+            ("Existing lyric", Some("Custom text"))
+        );
         db.execute("INSERT INTO presentation_files(id,filename,file_type,mime_type,local_path,file_size,page_count,created_at) VALUES ('pdf-1','Slides.pdf','pdf','application/pdf','/slides.pdf',100,2,'now')", []).unwrap();
         db.execute("INSERT INTO presentation_items(presentation_id,position,content_type,source_id,presentation_file_id,document_page,title,subtitle,reference_text) VALUES (1,1,'pdf','presentation-file:pdf-1:1','pdf-1',1,'Slides.pdf','Page 1','Slides.pdf')", []).unwrap();
-        let page: i64 = db.query_row("SELECT document_page FROM presentation_items WHERE content_type='pdf'", [], |row| row.get(0)).unwrap();
+        let page: i64 = db
+            .query_row(
+                "SELECT document_page FROM presentation_items WHERE content_type='pdf'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(page, 1);
         db.execute("INSERT INTO presentation_files(id,filename,file_type,mime_type,local_path,file_size,page_count,created_at) VALUES ('pptx-1','Slides.pptx','pptx','application/vnd.openxmlformats-officedocument.presentationml.presentation','/slides.pptx',100,3,'now')", []).unwrap();
         let tx = db.transaction().unwrap();
         upgrade_presentation_powerpoint_schema(&tx).unwrap();
         tx.commit().unwrap();
         db.execute("INSERT INTO presentation_items(presentation_id,position,content_type,source_id,presentation_file_id,document_page,title,subtitle,reference_text) VALUES (1,2,'powerpoint','presentation-file:pptx-1:2','pptx-1',2,'Slides.pptx','Slide 2','Slides.pptx')", []).unwrap();
-        let ppt_page: i64 = db.query_row("SELECT document_page FROM presentation_items WHERE content_type='powerpoint'", [], |row| row.get(0)).unwrap();
-        let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        let ppt_page: i64 = db
+            .query_row(
+                "SELECT document_page FROM presentation_items WHERE content_type='powerpoint'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let version: i64 = db
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
         assert_eq!((ppt_page, version), (2, 8));
     }
 }
@@ -1398,12 +1941,23 @@ fn song_summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SongSummar
 const MAX_PRESENTATION_FILE_BYTES: usize = 500 * 1024 * 1024;
 
 fn presentation_file_type(filename: &str) -> Option<(&'static str, &'static str)> {
-    match PathBuf::from(filename).extension()?.to_str()?.to_ascii_lowercase().as_str() {
+    match PathBuf::from(filename)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "pdf" => Some(("pdf", "application/pdf")),
         "ppt" => Some(("ppt", "application/vnd.ms-powerpoint")),
-        "pptx" => Some(("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation")),
+        "pptx" => Some((
+            "pptx",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        )),
         "pps" => Some(("pps", "application/vnd.ms-powerpoint")),
-        "ppsx" => Some(("ppsx", "application/vnd.openxmlformats-officedocument.presentationml.slideshow")),
+        "ppsx" => Some((
+            "ppsx",
+            "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+        )),
         "odp" => Some(("odp", "application/vnd.oasis.opendocument.presentation")),
         _ => None,
     }
@@ -1411,7 +1965,9 @@ fn presentation_file_type(filename: &str) -> Option<(&'static str, &'static str)
 
 fn valid_presentation_signature(file_type: &str, bytes: &[u8]) -> bool {
     match file_type {
-        "pdf" => bytes.get(..1024.min(bytes.len())).is_some_and(|header| header.windows(5).any(|part| part == b"%PDF-")),
+        "pdf" => bytes
+            .get(..1024.min(bytes.len()))
+            .is_some_and(|header| header.windows(5).any(|part| part == b"%PDF-")),
         "ppt" | "pps" => bytes.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"),
         "pptx" | "ppsx" | "odp" => bytes.starts_with(b"PK\x03\x04"),
         _ => false,
@@ -1419,54 +1975,125 @@ fn valid_presentation_signature(file_type: &str, bytes: &[u8]) -> bool {
 }
 
 #[tauri::command(async)]
-fn import_presentation_file(app: tauri::AppHandle, request: Request<'_>) -> Result<PresentationFileSummary, String> {
+fn import_presentation_file(
+    app: tauri::AppHandle,
+    request: Request<'_>,
+) -> Result<PresentationFileSummary, String> {
     let bytes = match request.body() {
         InvokeBody::Raw(bytes) => bytes.as_slice(),
-        InvokeBody::Json(_) => return Err("Choose the presentation file again; its binary data was not received.".into()),
+        InvokeBody::Json(_) => {
+            return Err(
+                "Choose the presentation file again; its binary data was not received.".into(),
+            );
+        }
     };
     if bytes.is_empty() || bytes.len() > MAX_PRESENTATION_FILE_BYTES {
         return Err("Choose a non-empty presentation file smaller than 500 MB.".into());
     }
-    let encoded_name = request.headers().get("x-bibleshow-filename")
+    let encoded_name = request
+        .headers()
+        .get("x-bibleshow-filename")
         .and_then(|value| value.to_str().ok())
         .ok_or("The presentation filename is missing or invalid.")?;
-    let input_name = percent_decode_str(encoded_name).decode_utf8()
-        .map_err(|_| "The presentation filename is not valid UTF-8.")?.into_owned();
-    if input_name.is_empty() || input_name.len() > 510 || input_name.chars().any(|character| character.is_control() || character == '/' || character == '\\') {
+    let input_name = percent_decode_str(encoded_name)
+        .decode_utf8()
+        .map_err(|_| "The presentation filename is not valid UTF-8.")?
+        .into_owned();
+    if input_name.is_empty()
+        || input_name.len() > 510
+        || input_name
+            .chars()
+            .any(|character| character.is_control() || character == '/' || character == '\\')
+    {
         return Err("The selected presentation has an invalid filename.".into());
     }
-    let (file_type, mime_type) = presentation_file_type(&input_name)
-        .ok_or("Choose a PDF, PowerPoint, PowerPoint slideshow, or OpenDocument presentation file.")?;
+    let (file_type, mime_type) = presentation_file_type(&input_name).ok_or(
+        "Choose a PDF, PowerPoint, PowerPoint slideshow, or OpenDocument presentation file.",
+    )?;
     if !valid_presentation_signature(file_type, bytes) {
-        return Err(format!("The file contents do not match the .{file_type} format."));
+        return Err(format!(
+            "The file contents do not match the .{file_type} format."
+        ));
     }
     let page_count = if file_type == "pdf" {
-        request.headers().get("x-bibleshow-page-count")
+        request
+            .headers()
+            .get("x-bibleshow-page-count")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|count| (1..=10_000).contains(count))
             .ok_or("BibleShow could not read the PDF page count.")?
-    } else { 0 };
+    } else {
+        0
+    };
 
-    let digest = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let original_name = PathBuf::from(&input_name).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let stem = PathBuf::from(&original_name).file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let safe_stem = stem.chars().filter(|character| character.is_ascii_alphanumeric() || *character == '-' || *character == '_' || *character == ' ').take(100).collect::<String>().trim().to_string();
-    let filename = format!("{}.{}", if safe_stem.is_empty() { format!("Presentation-{}", &digest[..8]) } else { safe_stem }, file_type);
-    let app_data = app.path().app_data_dir().map_err(|error| format!("Could not locate BibleShow's presentation folder: {error}"))?;
+    let digest = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let original_name = PathBuf::from(&input_name)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = PathBuf::from(&original_name)
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let safe_stem = stem
+        .chars()
+        .filter(|character| {
+            character.is_ascii_alphanumeric()
+                || *character == '-'
+                || *character == '_'
+                || *character == ' '
+        })
+        .take(100)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let filename = format!(
+        "{}.{}",
+        if safe_stem.is_empty() {
+            format!("Presentation-{}", &digest[..8])
+        } else {
+            safe_stem
+        },
+        file_type
+    );
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Could not locate BibleShow's presentation folder: {error}"))?;
     let presentation_dir = app_data.join("media");
-    fs::create_dir_all(&presentation_dir).map_err(|error| format!("Could not create BibleShow's presentation folder: {error}"))?;
+    fs::create_dir_all(&presentation_dir)
+        .map_err(|error| format!("Could not create BibleShow's presentation folder: {error}"))?;
     let local_path = presentation_dir.join(format!("presentation-{digest}.{file_type}"));
-    if local_path.metadata().map(|metadata| metadata.len()).unwrap_or_default() != bytes.len() as u64 {
-        let temporary_path = presentation_dir.join(format!(".presentation-{digest}.tmp-{}", uuid::Uuid::new_v4()));
+    if local_path
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or_default()
+        != bytes.len() as u64
+    {
+        let temporary_path = presentation_dir.join(format!(
+            ".presentation-{digest}.tmp-{}",
+            uuid::Uuid::new_v4()
+        ));
         if let Err(error) = fs::write(&temporary_path, bytes) {
             let _ = fs::remove_file(&temporary_path);
-            return Err(format!("Could not store this presentation in BibleShow: {error}"));
+            return Err(format!(
+                "Could not store this presentation in BibleShow: {error}"
+            ));
         }
-        if local_path.exists() { fs::remove_file(&local_path).map_err(|error| format!("Could not replace an incomplete presentation file: {error}"))?; }
+        if local_path.exists() {
+            fs::remove_file(&local_path).map_err(|error| {
+                format!("Could not replace an incomplete presentation file: {error}")
+            })?;
+        }
         if let Err(error) = fs::rename(&temporary_path, &local_path) {
             let _ = fs::remove_file(&temporary_path);
-            return Err(format!("Could not finish storing this presentation: {error}"));
+            return Err(format!(
+                "Could not finish storing this presentation: {error}"
+            ));
         }
     }
     let local_path_string = local_path.to_string_lossy().into_owned();
@@ -1477,25 +2104,56 @@ fn import_presentation_file(app: tauri::AppHandle, request: Request<'_>) -> Resu
 
 #[tauri::command]
 fn get_presentation_files(app: tauri::AppHandle) -> Result<Vec<PresentationFileSummary>, String> {
-    if !database_path(&app)?.exists() { return Ok(Vec::new()); }
+    if !database_path(&app)?.exists() {
+        return Ok(Vec::new());
+    }
     let db = open_library(&app)?;
     let mut query = db.prepare("SELECT id,filename,file_type,mime_type,local_path,file_size,page_count,created_at FROM presentation_files ORDER BY filename COLLATE NOCASE").map_err(db_error)?;
-    query.query_map([], presentation_file_from_row).map_err(db_error)?.collect::<Result<Vec<_>, _>>().map_err(db_error)
+    query
+        .query_map([], presentation_file_from_row)
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)
 }
 
-fn presentation_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PresentationFileSummary> {
-    Ok(PresentationFileSummary { id: row.get(0)?, filename: row.get(1)?, file_type: row.get(2)?, mime_type: row.get(3)?, local_path: row.get(4)?, file_size: row.get::<_, i64>(5)? as u64, page_count: row.get::<_, i64>(6)? as usize, created_at: row.get(7)? })
+fn presentation_file_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<PresentationFileSummary> {
+    Ok(PresentationFileSummary {
+        id: row.get(0)?,
+        filename: row.get(1)?,
+        file_type: row.get(2)?,
+        mime_type: row.get(3)?,
+        local_path: row.get(4)?,
+        file_size: row.get::<_, i64>(5)? as u64,
+        page_count: row.get::<_, i64>(6)? as usize,
+        created_at: row.get(7)?,
+    })
 }
 
 #[tauri::command]
 fn delete_presentation_file(app: tauri::AppHandle, file_id: String) -> Result<(), String> {
     let mut db = open_library(&app)?;
     let tx = db.transaction().map_err(db_error)?;
-    let path = tx.query_row("SELECT local_path FROM presentation_files WHERE id=?1", [&file_id], |row| row.get::<_, String>(0)).optional().map_err(db_error)?
+    let path = tx
+        .query_row(
+            "SELECT local_path FROM presentation_files WHERE id=?1",
+            [&file_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(db_error)?
         .ok_or_else(|| "That presentation file is no longer in the library.".to_string())?;
-    tx.execute("DELETE FROM presentation_files WHERE id=?1", [&file_id]).map_err(db_error)?;
+    tx.execute("DELETE FROM presentation_files WHERE id=?1", [&file_id])
+        .map_err(db_error)?;
     tx.commit().map_err(db_error)?;
-    if let Err(error) = fs::remove_file(path) { if error.kind() != std::io::ErrorKind::NotFound { return Err(format!("The library entry was removed, but its file could not be deleted: {error}")); } }
+    if let Err(error) = fs::remove_file(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!(
+                "The library entry was removed, but its file could not be deleted: {error}"
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -1607,26 +2265,69 @@ async fn stop_powerpoint_presentation(app: tauri::AppHandle) -> Result<(), Strin
 #[tauri::command]
 fn open_external_presentation_file(app: tauri::AppHandle, file_id: String) -> Result<(), String> {
     let db = open_library(&app)?;
-    let (file_type, path): (String, String) = db.query_row("SELECT file_type,local_path FROM presentation_files WHERE id=?1", [&file_id], |row| Ok((row.get(0)?,row.get(1)?))).optional().map_err(db_error)?
+    let (file_type, path): (String, String) = db
+        .query_row(
+            "SELECT file_type,local_path FROM presentation_files WHERE id=?1",
+            [&file_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(db_error)?
         .ok_or_else(|| "That presentation file is no longer in the library.".to_string())?;
-    if file_type == "pdf" { return Err("PDF files open inside BibleShow.".into()); }
-    if !PathBuf::from(&path).is_file() { return Err("The presentation file could not be found on this device.".into()); }
+    if file_type == "pdf" {
+        return Err("PDF files open inside BibleShow.".into());
+    }
+    if !PathBuf::from(&path).is_file() {
+        return Err("The presentation file could not be found on this device.".into());
+    }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::ffi::OsStrExt;
         use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
         #[link(name = "shell32")]
-        unsafe extern "system" { fn ShellExecuteW(hwnd: *mut std::ffi::c_void, operation: *const u16, file: *const u16, parameters: *const u16, directory: *const u16, show_command: i32) -> *mut std::ffi::c_void; }
+        unsafe extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                operation: *const u16,
+                file: *const u16,
+                parameters: *const u16,
+                directory: *const u16,
+                show_command: i32,
+            ) -> *mut std::ffi::c_void;
+        }
         let operation: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
-        let file: Vec<u16> = PathBuf::from(path).as_os_str().encode_wide().chain(Some(0)).collect();
+        let file: Vec<u16> = PathBuf::from(path)
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
         // SAFETY: both pointers are NUL-terminated UTF-16 strings that remain alive for the call.
-        let result = unsafe { ShellExecuteW(std::ptr::null_mut(), operation.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) } as isize;
-        if result <= 32 { return Err(format!("Windows could not open this .{file_type} file with its associated app.")); }
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        } as isize;
+        if result <= 32 {
+            return Err(format!(
+                "Windows could not open this .{file_type} file with its associated app."
+            ));
+        }
     }
     #[cfg(target_os = "macos")]
-    std::process::Command::new("open").arg(&path).spawn().map_err(|error| format!("Could not open the presentation: {error}"))?;
+    std::process::Command::new("open")
+        .arg(&path)
+        .spawn()
+        .map_err(|error| format!("Could not open the presentation: {error}"))?;
     #[cfg(target_os = "linux")]
-    std::process::Command::new("xdg-open").arg(&path).spawn().map_err(|error| format!("Could not open the presentation: {error}"))?;
+    std::process::Command::new("xdg-open")
+        .arg(&path)
+        .spawn()
+        .map_err(|error| format!("Could not open the presentation: {error}"))?;
     Ok(())
 }
 
@@ -1638,14 +2339,16 @@ fn list_presentations(app: tauri::AppHandle) -> Result<Vec<PresentationSummary>,
     }
     let db = open_library(&app)?;
     let mut query = db.prepare("SELECT p.id,p.title,p.updated_at,COUNT(i.id) FROM presentations p LEFT JOIN presentation_items i ON i.presentation_id=p.id GROUP BY p.id ORDER BY p.updated_at DESC,p.id DESC").map_err(db_error)?;
-    let rows = query.query_map([], |row| {
-        Ok(PresentationSummary {
-            id: row.get(0)?,
-            title: row.get(1)?,
-            updated_at: row.get(2)?,
-            slide_count: row.get::<_, i64>(3)? as usize,
+    let rows = query
+        .query_map([], |row| {
+            Ok(PresentationSummary {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                updated_at: row.get(2)?,
+                slide_count: row.get::<_, i64>(3)? as usize,
+            })
         })
-    }).map_err(db_error)?;
+        .map_err(db_error)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
 }
 
@@ -1663,15 +2366,31 @@ fn save_presentation(
     if slides.len() > 500 {
         return Err("A presentation can contain up to 500 pages.".into());
     }
-    if slides.iter().any(|slide| slide.body_override.as_ref().is_some_and(|body| body.chars().count() > 4000)) {
+    if slides.iter().any(|slide| {
+        slide
+            .body_override
+            .as_ref()
+            .is_some_and(|body| body.chars().count() > 4000)
+    }) {
         return Err("Edited slide text must be 4,000 characters or fewer.".into());
     }
     let mut db = open_library(&app)?;
     let tx = db.transaction().map_err(db_error)?;
     let id = if let Some(id) = presentation_id {
-        let changed = tx.execute("UPDATE presentations SET title=?1,updated_at=datetime('now') WHERE id=?2", params![title,id]).map_err(db_error)?;
-        if changed == 0 { return Err("That saved presentation could not be found.".into()); }
-        tx.execute("DELETE FROM presentation_items WHERE presentation_id=?1", [id]).map_err(db_error)?;
+        let changed = tx
+            .execute(
+                "UPDATE presentations SET title=?1,updated_at=datetime('now') WHERE id=?2",
+                params![title, id],
+            )
+            .map_err(db_error)?;
+        if changed == 0 {
+            return Err("That saved presentation could not be found.".into());
+        }
+        tx.execute(
+            "DELETE FROM presentation_items WHERE presentation_id=?1",
+            [id],
+        )
+        .map_err(db_error)?;
         id
     } else {
         tx.execute("INSERT INTO presentations(title,created_at,updated_at) VALUES (?1,datetime('now'),datetime('now'))", [title]).map_err(db_error)?;
@@ -1685,41 +2404,112 @@ fn save_presentation(
     Ok(id)
 }
 
-fn validate_presentation_slide(tx: &Transaction<'_>, slide: &PresentationSlideInput) -> Result<(), String> {
+fn validate_presentation_slide(
+    tx: &Transaction<'_>,
+    slide: &PresentationSlideInput,
+) -> Result<(), String> {
     match slide.kind.as_str() {
         "scripture" => {
-            let (book, chapter, verse) = (slide.book_number.ok_or("A Scripture slide is missing its book number.")?, slide.chapter_number.ok_or("A Scripture slide is missing its chapter number.")?, slide.verse_number.ok_or("A Scripture slide is missing its verse number.")?);
+            let (book, chapter, verse) = (
+                slide
+                    .book_number
+                    .ok_or("A Scripture slide is missing its book number.")?,
+                slide
+                    .chapter_number
+                    .ok_or("A Scripture slide is missing its chapter number.")?,
+                slide
+                    .verse_number
+                    .ok_or("A Scripture slide is missing its verse number.")?,
+            );
             let translation = slide.translation_id.as_deref().unwrap_or("KJV");
             let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM bible_verses WHERE translation_id=?1 AND book_number=?2 AND chapter_number=?3 AND verse_number=?4)", params![translation,book,chapter,verse], |row| row.get(0)).map_err(db_error)?;
-            if !exists { return Err("A Scripture page refers to a verse that is not installed.".into()); }
+            if !exists {
+                return Err("A Scripture page refers to a verse that is not installed.".into());
+            }
         }
         "lyrics" => {
-            let song_id = slide.song_id.as_deref().ok_or("A lyric page is missing its song reference.")?;
-            let section = slide.section_index.ok_or("A lyric page is missing its section number.")?;
-            let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM song_sections WHERE song_id=?1 AND position=?2)", params![song_id,section], |row| row.get(0)).map_err(db_error)?;
-            if !exists { return Err("A lyric page refers to a section that is not installed.".into()); }
+            let song_id = slide
+                .song_id
+                .as_deref()
+                .ok_or("A lyric page is missing its song reference.")?;
+            let section = slide
+                .section_index
+                .ok_or("A lyric page is missing its section number.")?;
+            let exists: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM song_sections WHERE song_id=?1 AND position=?2)",
+                    params![song_id, section],
+                    |row| row.get(0),
+                )
+                .map_err(db_error)?;
+            if !exists {
+                return Err("A lyric page refers to a section that is not installed.".into());
+            }
         }
         "image" => {
-            let media_id = slide.media_id.as_deref().ok_or("An image slide is missing its media reference.")?;
-            let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM media_files WHERE id=?1 AND media_type='image')", [media_id], |row| row.get(0)).map_err(db_error)?;
-            if !exists { return Err("An image slide refers to a file that is not in the local media library.".into()); }
+            let media_id = slide
+                .media_id
+                .as_deref()
+                .ok_or("An image slide is missing its media reference.")?;
+            let exists: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM media_files WHERE id=?1 AND media_type='image')",
+                    [media_id],
+                    |row| row.get(0),
+                )
+                .map_err(db_error)?;
+            if !exists {
+                return Err(
+                    "An image slide refers to a file that is not in the local media library."
+                        .into(),
+                );
+            }
         }
         "video" => {
-            let media_id = slide.media_id.as_deref().ok_or("A video slide is missing its media reference.")?;
-            let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM video_files WHERE id=?1)", [media_id], |row| row.get(0)).map_err(db_error)?;
-            if !exists { return Err("A video slide refers to a file that is not in the local media library.".into()); }
+            let media_id = slide
+                .media_id
+                .as_deref()
+                .ok_or("A video slide is missing its media reference.")?;
+            let exists: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM video_files WHERE id=?1)",
+                    [media_id],
+                    |row| row.get(0),
+                )
+                .map_err(db_error)?;
+            if !exists {
+                return Err(
+                    "A video slide refers to a file that is not in the local media library.".into(),
+                );
+            }
         }
         "pdf" => {
-            let file_id = slide.presentation_file_id.as_deref().ok_or("A PDF page is missing its file reference.")?;
-            let page = slide.document_page.ok_or("A PDF page is missing its page number.")?;
+            let file_id = slide
+                .presentation_file_id
+                .as_deref()
+                .ok_or("A PDF page is missing its file reference.")?;
+            let page = slide
+                .document_page
+                .ok_or("A PDF page is missing its page number.")?;
             let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM presentation_files WHERE id=?1 AND file_type='pdf' AND page_count>=?2)", params![file_id,page], |row| row.get(0)).map_err(db_error)?;
-            if !exists { return Err("A PDF page refers to a file or page that is no longer installed.".into()); }
+            if !exists {
+                return Err(
+                    "A PDF page refers to a file or page that is no longer installed.".into(),
+                );
+            }
         }
         "powerpoint" => {
-            let file_id = slide.presentation_file_id.as_deref().ok_or("A PowerPoint slide is missing its file reference.")?;
-            let page = slide.document_page.ok_or("A PowerPoint slide is missing its slide number.")?;
+            let file_id = slide
+                .presentation_file_id
+                .as_deref()
+                .ok_or("A PowerPoint slide is missing its file reference.")?;
+            let page = slide
+                .document_page
+                .ok_or("A PowerPoint slide is missing its slide number.")?;
             let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM presentation_files WHERE id=?1 AND file_type IN ('ppt','pptx','pps','ppsx') AND page_count>=?2)", params![file_id,page], |row| row.get(0)).map_err(db_error)?;
-            if !exists { return Err("A PowerPoint slide refers to a file or slide that is no longer available. Start the presentation in BibleShow first.".into()); }
+            if !exists {
+                return Err("A PowerPoint slide refers to a file or slide that is no longer available. Start the presentation in BibleShow first.".into());
+            }
         }
         _ => return Err("This presentation page type is not supported yet.".into()),
     }
@@ -1727,58 +2517,192 @@ fn validate_presentation_slide(tx: &Transaction<'_>, slide: &PresentationSlideIn
 }
 
 #[tauri::command]
-fn load_presentation(app: tauri::AppHandle, media_stream: tauri::State<'_, media_stream::MediaStreamState>, presentation_id: i64) -> Result<SavedPresentation, String> {
+fn load_presentation(
+    app: tauri::AppHandle,
+    media_stream: tauri::State<'_, media_stream::MediaStreamState>,
+    presentation_id: i64,
+) -> Result<SavedPresentation, String> {
     let db = open_library(&app)?;
-    let title: String = db.query_row("SELECT title FROM presentations WHERE id=?1", [presentation_id], |row| row.get(0)).optional().map_err(db_error)?.ok_or_else(|| "That saved presentation could not be found.".to_string())?;
+    let title: String = db
+        .query_row(
+            "SELECT title FROM presentations WHERE id=?1",
+            [presentation_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(db_error)?
+        .ok_or_else(|| "That saved presentation could not be found.".to_string())?;
     let mut query = db.prepare("SELECT content_type,source_id,translation_id,book_number,chapter_number,verse_number,song_id,section_index,media_id,title,subtitle,reference_text,body_override,presentation_file_id,document_page FROM presentation_items WHERE presentation_id=?1 ORDER BY position").map_err(db_error)?;
-    let records = query.query_map([presentation_id], |row| {
-        Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,Option<String>>(2)?,row.get::<_,Option<i64>>(3)?,row.get::<_,Option<i64>>(4)?,row.get::<_,Option<i64>>(5)?,row.get::<_,Option<String>>(6)?,row.get::<_,Option<i64>>(7)?,row.get::<_,Option<String>>(8)?,row.get::<_,String>(9)?,row.get::<_,String>(10)?,row.get::<_,String>(11)?,row.get::<_,Option<String>>(12)?,row.get::<_,Option<String>>(13)?,row.get::<_,Option<i64>>(14)?))
-    }).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
+    let records = query
+        .query_map([presentation_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, Option<i64>>(4)?,
+                row.get::<_, Option<i64>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<i64>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+                row.get::<_, String>(9)?,
+                row.get::<_, String>(10)?,
+                row.get::<_, String>(11)?,
+                row.get::<_, Option<String>>(12)?,
+                row.get::<_, Option<String>>(13)?,
+                row.get::<_, Option<i64>>(14)?,
+            ))
+        })
+        .map_err(db_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_error)?;
     let mut slides = Vec::with_capacity(records.len());
-    for (kind, source_id, translation_id, book_number, chapter_number, verse_number, song_id, section_index, media_id, saved_title, subtitle, reference, body_override, presentation_file_id, document_page) in records {
+    for (
+        kind,
+        source_id,
+        translation_id,
+        book_number,
+        chapter_number,
+        verse_number,
+        song_id,
+        section_index,
+        media_id,
+        saved_title,
+        subtitle,
+        reference,
+        body_override,
+        presentation_file_id,
+        document_page,
+    ) in records
+    {
         let (body, media_path, media_url, page_count) = if kind == "scripture" {
-            let (translation, book, chapter, verse) = (translation_id.as_deref().unwrap_or("KJV"),book_number.ok_or("A saved Scripture page is missing its book.")?,chapter_number.ok_or("A saved Scripture page is missing its chapter.")?,verse_number.ok_or("A saved Scripture page is missing its verse.")?);
+            let (translation, book, chapter, verse) = (
+                translation_id.as_deref().unwrap_or("KJV"),
+                book_number.ok_or("A saved Scripture page is missing its book.")?,
+                chapter_number.ok_or("A saved Scripture page is missing its chapter.")?,
+                verse_number.ok_or("A saved Scripture page is missing its verse.")?,
+            );
             (db.query_row("SELECT text FROM bible_verses WHERE translation_id=?1 AND book_number=?2 AND chapter_number=?3 AND verse_number=?4", params![translation,book,chapter,verse], |row| row.get(0)).optional().map_err(db_error)?.ok_or_else(|| format!("The verse for {saved_title} is no longer installed."))?, None, None, None)
         } else if kind == "lyrics" {
-            let song = song_id.as_deref().ok_or("A saved lyric page is missing its song.")?;
+            let song = song_id
+                .as_deref()
+                .ok_or("A saved lyric page is missing its song.")?;
             let section = section_index.ok_or("A saved lyric page is missing its section.")?;
-            (db.query_row("SELECT lyrics FROM song_sections WHERE song_id=?1 AND position=?2", params![song,section], |row| row.get(0)).optional().map_err(db_error)?.ok_or_else(|| format!("The lyrics for {saved_title} are no longer installed."))?, None, None, None)
+            (
+                db.query_row(
+                    "SELECT lyrics FROM song_sections WHERE song_id=?1 AND position=?2",
+                    params![song, section],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(db_error)?
+                .ok_or_else(|| format!("The lyrics for {saved_title} are no longer installed."))?,
+                None,
+                None,
+                None,
+            )
         } else if kind == "pdf" {
-            let file_id = presentation_file_id.as_deref().ok_or("A saved PDF page is missing its file.")?;
+            let file_id = presentation_file_id
+                .as_deref()
+                .ok_or("A saved PDF page is missing its file.")?;
             let page = document_page.ok_or("A saved PDF page is missing its page number.")?;
             let (path, count): (String, i64) = db.query_row("SELECT local_path,page_count FROM presentation_files WHERE id=?1 AND file_type='pdf'", [file_id], |row| Ok((row.get(0)?,row.get(1)?))).optional().map_err(db_error)?.ok_or_else(|| format!("The PDF for {saved_title} is no longer installed."))?;
-            if page > count { return Err(format!("Page {page} is no longer in {saved_title}.")); }
+            if page > count {
+                return Err(format!("Page {page} is no longer in {saved_title}."));
+            }
             (String::new(), Some(path), None, Some(count))
         } else if kind == "powerpoint" {
-            let file_id = presentation_file_id.as_deref().ok_or("A saved PowerPoint slide is missing its file.")?;
-            let page = document_page.ok_or("A saved PowerPoint slide is missing its slide number.")?;
+            let file_id = presentation_file_id
+                .as_deref()
+                .ok_or("A saved PowerPoint slide is missing its file.")?;
+            let page =
+                document_page.ok_or("A saved PowerPoint slide is missing its slide number.")?;
             let count: i64 = db.query_row("SELECT page_count FROM presentation_files WHERE id=?1 AND file_type IN ('ppt','pptx','pps','ppsx')", [file_id], |row| row.get(0)).optional().map_err(db_error)?.ok_or_else(|| format!("The PowerPoint file for {saved_title} is no longer installed."))?;
-            if page > count { return Err(format!("Slide {page} is no longer in {saved_title}.")); }
+            if page > count {
+                return Err(format!("Slide {page} is no longer in {saved_title}."));
+            }
             let root = powerpoint_preview_root(&app)?;
             let preview_path = powerpoint::preview_file_path(&root, file_id, page as usize);
-            (String::new(), Some(preview_path.to_string_lossy().into_owned()), None, Some(count))
+            (
+                String::new(),
+                Some(preview_path.to_string_lossy().into_owned()),
+                None,
+                Some(count),
+            )
         } else {
-            let media = media_id.as_deref().ok_or("A saved image or video page is missing its media reference.")?;
+            let media = media_id
+                .as_deref()
+                .ok_or("A saved image or video page is missing its media reference.")?;
             let (path, url) = if kind == "video" {
-                let (path, mime_type): (String, String) = db.query_row("SELECT local_path,mime_type FROM video_files WHERE id=?1", [media], |row| Ok((row.get(0)?,row.get(1)?))).optional().map_err(db_error)?.ok_or_else(|| format!("The video for {saved_title} is no longer installed."))?;
-                let url = media_stream.url_for(media, PathBuf::from(&path), &mime_type).ok();
+                let (path, mime_type): (String, String) = db
+                    .query_row(
+                        "SELECT local_path,mime_type FROM video_files WHERE id=?1",
+                        [media],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(db_error)?
+                    .ok_or_else(|| {
+                        format!("The video for {saved_title} is no longer installed.")
+                    })?;
+                let url = media_stream
+                    .url_for(media, PathBuf::from(&path), &mime_type)
+                    .ok();
                 (path, url)
             } else {
-                let path = db.query_row("SELECT local_path FROM media_files WHERE id=?1 AND media_type='image'", [media], |row| row.get(0)).optional().map_err(db_error)?.ok_or_else(|| format!("The image for {saved_title} is no longer installed."))?;
+                let path = db
+                    .query_row(
+                        "SELECT local_path FROM media_files WHERE id=?1 AND media_type='image'",
+                        [media],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(db_error)?
+                    .ok_or_else(|| {
+                        format!("The image for {saved_title} is no longer installed.")
+                    })?;
                 (path, None)
             };
             (String::new(), Some(path), url, None)
         };
-        slides.push(SavedPresentationSlide { source_id,title:saved_title,subtitle,reference,kind,body,body_override,book_number,chapter_number,verse_number,translation_id,song_id,section_index,media_id,presentation_file_id,document_page,page_count,media_path,media_url });
+        slides.push(SavedPresentationSlide {
+            source_id,
+            title: saved_title,
+            subtitle,
+            reference,
+            kind,
+            body,
+            body_override,
+            book_number,
+            chapter_number,
+            verse_number,
+            translation_id,
+            song_id,
+            section_index,
+            media_id,
+            presentation_file_id,
+            document_page,
+            page_count,
+            media_path,
+            media_url,
+        });
     }
-    Ok(SavedPresentation { id:presentation_id,title,slides })
+    Ok(SavedPresentation {
+        id: presentation_id,
+        title,
+        slides,
+    })
 }
 
 #[tauri::command]
 fn delete_presentation(app: tauri::AppHandle, presentation_id: i64) -> Result<(), String> {
     let db = open_library(&app)?;
-    let deleted = db.execute("DELETE FROM presentations WHERE id=?1", [presentation_id]).map_err(db_error)?;
-    if deleted == 0 { return Err("That saved presentation could not be found.".into()); }
+    let deleted = db
+        .execute("DELETE FROM presentations WHERE id=?1", [presentation_id])
+        .map_err(db_error)?;
+    if deleted == 0 {
+        return Err("That saved presentation could not be found.".into());
+    }
     Ok(())
 }
 
@@ -1982,7 +2906,8 @@ fn create_presentation_schema(tx: &Transaction<'_>) -> Result<(), String> {
 }
 
 fn create_media_schema(tx: &Transaction<'_>) -> Result<(), String> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS media_files(
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS media_files(
       id TEXT PRIMARY KEY,
       filename TEXT NOT NULL,
       media_type TEXT NOT NULL CHECK(media_type IN ('image')),
@@ -1991,7 +2916,8 @@ fn create_media_schema(tx: &Transaction<'_>) -> Result<(), String> {
       file_size INTEGER NOT NULL,
       created_at TEXT NOT NULL
     );
-    PRAGMA user_version=3;")
+    PRAGMA user_version=3;",
+    )
     .map_err(db_error)
 }
 
@@ -2069,10 +2995,16 @@ fn upgrade_presentation_video_schema(tx: &Transaction<'_>) -> Result<(), String>
 }
 
 fn ensure_current_schema(db: &mut Connection) -> Result<(), String> {
-    db.execute_batch("PRAGMA foreign_keys=ON;").map_err(db_error)?;
-    let mut version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0)).map_err(db_error)?;
+    db.execute_batch("PRAGMA foreign_keys=ON;")
+        .map_err(db_error)?;
+    let mut version: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(db_error)?;
     if version > 8 {
-        return Err("This BibleShow library was created by a newer app version. Update BibleShow first.".into());
+        return Err(
+            "This BibleShow library was created by a newer app version. Update BibleShow first."
+                .into(),
+        );
     }
     if version < 1 {
         let tx = db.transaction().map_err(db_error)?;
@@ -2124,8 +3056,10 @@ fn ensure_current_schema(db: &mut Connection) -> Result<(), String> {
 }
 
 fn upgrade_presentation_slide_text_schema(tx: &Transaction<'_>) -> Result<(), String> {
-    tx.execute_batch("ALTER TABLE presentation_items ADD COLUMN body_override TEXT; PRAGMA user_version=6;")
-        .map_err(db_error)
+    tx.execute_batch(
+        "ALTER TABLE presentation_items ADD COLUMN body_override TEXT; PRAGMA user_version=6;",
+    )
+    .map_err(db_error)
 }
 
 fn upgrade_presentation_pdf_schema(tx: &Transaction<'_>) -> Result<(), String> {
@@ -2245,6 +3179,11 @@ pub fn run() {
             app.manage(powerpoint::PowerPointState::default());
             app.manage(media_stream::MediaStreamState::start().map_err(std::io::Error::other)?);
             app.manage(speech_recognition::SpeechRecognitionState::default());
+            let functions =
+                functions::Engine::load(app.path().app_data_dir()?.join("functions.json"))
+                    .map_err(std::io::Error::other)?;
+            functions::start_timer_worker(app.handle().clone(), functions.clone());
+            app.manage(functions);
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("BibleShow")
                 .inner_size(800.0, 600.0)
@@ -2253,15 +3192,25 @@ pub fn run() {
                     PermissionKind::Camera if window.label() == "main" => PermissionResponse::Allow,
                     _ => PermissionResponse::Default,
                 })
-                .build()?;
-            WebviewWindowBuilder::new(app, "audience", WebviewUrl::App("index.html?audience=1".into()))
-                .title("BibleShow — Audience Output")
-                .inner_size(1280.0, 720.0)
-                .min_inner_size(640.0, 360.0)
-                .resizable(true)
-                .visible(false)
-                .on_permission_request(|_, _| PermissionResponse::Deny)
-                .build()?;
+                .build()
+                .map_err(|error| {
+                    std::io::Error::other(format!("Failed to create the main window: {error}"))
+                })?;
+            WebviewWindowBuilder::new(
+                app,
+                "audience",
+                WebviewUrl::App("index.html?audience=1".into()),
+            )
+            .title("BibleShow — Audience Output")
+            .inner_size(1280.0, 720.0)
+            .min_inner_size(640.0, 360.0)
+            .resizable(true)
+            .visible(false)
+            .on_permission_request(|_, _| PermissionResponse::Deny)
+            .build()
+            .map_err(|error| {
+                std::io::Error::other(format!("Failed to create the audience window: {error}"))
+            })?;
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -2285,6 +3234,21 @@ pub fn run() {
             speech_recognition::list_audio_inputs,
             speech_recognition::start_bible_microphone,
             speech_recognition::stop_bible_microphone,
+            api_keys::get_saved_api_key_status,
+            api_keys::save_api_key,
+            api_keys::delete_api_key,
+            functions::get_functions_state,
+            functions::save_function_variable,
+            functions::delete_function_variable,
+            functions::save_function_timer,
+            functions::delete_function_timer,
+            functions::set_function_timer_state,
+            functions::save_function_action,
+            functions::delete_function_action,
+            functions::save_function_trigger,
+            functions::delete_function_trigger,
+            functions::run_function_action,
+            functions::dispatch_function_event,
             import_media_file,
             get_media_files,
             rename_media_file,
@@ -2314,4 +3278,3 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
 }
-

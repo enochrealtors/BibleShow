@@ -105,4 +105,3 @@ function fileSize(file) {
   try { return statSync(file).size }
   catch { return 0 }
 }
-

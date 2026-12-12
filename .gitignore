@@ -38,4 +38,3 @@ src-tauri/resources/speech-models/base.en-tokens.txt
 
 # Locally built installers
 /release/
-

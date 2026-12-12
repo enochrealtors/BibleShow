@@ -36,4 +36,4 @@ percent-encoding = "2"
 cpal = "0.15.3"
 sherpa-onnx = "2.0.1"
 ureq = "2.12.1"
-
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native", "sync-secret-service", "crypto-rust", "vendored"] }

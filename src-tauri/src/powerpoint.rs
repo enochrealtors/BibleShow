@@ -93,9 +93,13 @@ pub fn start(
             .collect::<Vec<_>>();
         if slide_thumbnails.iter().any(|path| !path.is_file()) {
             let _ = run_powerpoint_action("stop", &file_path, 1, None);
-            return Err("PowerPoint opened, but BibleShow could not prepare every slide preview.".into());
+            return Err(
+                "PowerPoint opened, but BibleShow could not prepare every slide preview.".into(),
+            );
         }
-        let _ = app.get_webview_window("main").map(|window| window.set_focus());
+        let _ = app
+            .get_webview_window("main")
+            .map(|window| window.set_focus());
         let info = PowerPointSessionInfo {
             file_id: file_id.clone(),
             slide_count,
@@ -135,7 +139,9 @@ pub fn export_slide_preview(
         active
             .as_ref()
             .filter(|session| session.file_id == file_id)
-            .ok_or_else(|| "Start this PowerPoint file in BibleShow to create its slide preview.".to_string())?
+            .ok_or_else(|| {
+                "Start this PowerPoint file in BibleShow to create its slide preview.".to_string()
+            })?
             .file_path
             .clone()
     };
@@ -156,7 +162,9 @@ pub fn navigate(state: &PowerPointState, file_id: &str, page: usize) -> Result<(
         let session = active
             .as_ref()
             .filter(|session| session.file_id == file_id)
-            .ok_or_else(|| "Start this PowerPoint file in BibleShow before sending it Live.".to_string())?;
+            .ok_or_else(|| {
+                "Start this PowerPoint file in BibleShow before sending it Live.".to_string()
+            })?;
         (session.file_path.clone(), session.info.slide_count)
     };
     if page == 0 || page > slide_count {
@@ -288,11 +296,23 @@ try {
     });
     let started = Instant::now();
     let mut child = Command::new("powershell.exe")
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-STA",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            SCRIPT,
+        ])
         .env("BIBLESHOW_POWERPOINT_ACTION", action)
         .env("BIBLESHOW_POWERPOINT_PATH", file_path)
         .env("BIBLESHOW_POWERPOINT_PAGE", page.to_string())
-        .env("BIBLESHOW_POWERPOINT_OUTPUT", output_path.unwrap_or(Path::new("")).as_os_str())
+        .env(
+            "BIBLESHOW_POWERPOINT_OUTPUT",
+            output_path.unwrap_or(Path::new("")).as_os_str(),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -306,7 +326,10 @@ try {
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("PowerPoint did not respond to the {action} request within {} seconds.", timeout.as_secs()));
+                return Err(format!(
+                    "PowerPoint did not respond to the {action} request within {} seconds.",
+                    timeout.as_secs()
+                ));
             }
             Err(error) => return Err(format!("Could not wait for PowerPoint automation: {error}")),
         }
@@ -323,9 +346,7 @@ try {
         .lines()
         .rev()
         .find(|line| line.trim_start().starts_with('{'))
-        .ok_or_else(|| {
-            format!("PowerPoint did not return a response. {}", stderr.trim())
-        })?;
+        .ok_or_else(|| format!("PowerPoint did not return a response. {}", stderr.trim()))?;
     let response: serde_json::Value = serde_json::from_str(response_line)
         .map_err(|error| format!("PowerPoint returned an unreadable response: {error}"))?;
     if response.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
@@ -357,7 +378,16 @@ mod tests {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         Command::new("powershell.exe")
-            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script])
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-STA",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script,
+            ])
             .env("BIBLESHOW_TEST_PRESENTATION", path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -376,7 +406,9 @@ mod tests {
         )
         .expect("PowerPoint process check should run");
         if !probe.status.success() {
-            eprintln!("Skipping PowerPoint slide-preview smoke test because PowerPoint is already open.");
+            eprintln!(
+                "Skipping PowerPoint slide-preview smoke test because PowerPoint is already open."
+            );
             return;
         }
 
@@ -429,16 +461,27 @@ if ($application.Presentations.Count -eq 0) { $application.Quit() }
                     String::from_utf8_lossy(&created.stderr)
                 ));
             }
-            let started = run_powerpoint_action("start", &deck_path, 1, Some(&thumbnail_directory))?;
+            let started =
+                run_powerpoint_action("start", &deck_path, 1, Some(&thumbnail_directory))?;
             assert_eq!(started["slideCount"].as_u64(), Some(2));
             for page in 1..=2 {
                 let thumbnail = thumbnail_file_path(&preview_root, "bibleshow-test", page);
-                assert!(thumbnail.metadata().map(|meta| meta.len() > 0).unwrap_or(false));
+                assert!(
+                    thumbnail
+                        .metadata()
+                        .map(|meta| meta.len() > 0)
+                        .unwrap_or(false)
+                );
             }
             run_powerpoint_action("goto", &deck_path, 2, None)?;
             let preview = preview_file_path(&preview_root, "bibleshow-test", 2);
             run_powerpoint_action("export", &deck_path, 2, Some(&preview))?;
-            assert!(preview.metadata().map(|meta| meta.len() > 0).unwrap_or(false));
+            assert!(
+                preview
+                    .metadata()
+                    .map(|meta| meta.len() > 0)
+                    .unwrap_or(false)
+            );
             run_powerpoint_action("stop", &deck_path, 1, None)?;
             Ok(())
         })();

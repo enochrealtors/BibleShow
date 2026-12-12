@@ -1,3 +1,4 @@
+use crate::api_keys;
 use cpal::{
     SampleFormat,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -10,8 +11,9 @@ use sherpa_onnx::{
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, mpsc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -133,15 +135,33 @@ pub fn start_bible_microphone(
     api_key: Option<String>,
     groq_api_key: Option<String>,
 ) -> Result<(), String> {
-    if !matches!(engine.as_str(), "streaming" | "combined" | "deepgram" | "groq") {
+    if !matches!(
+        engine.as_str(),
+        "streaming" | "combined" | "deepgram" | "groq"
+    ) {
         return Err("Choose a supported speech recognition mode.".into());
     }
-    if engine == "deepgram" && api_key.as_deref().is_none_or(|key| key.trim().is_empty()) {
-        return Err("Enter a Deepgram API key before starting online recognition.".into());
-    }
-    if engine == "groq" && groq_api_key.as_deref().is_none_or(|key| key.trim().is_empty()) {
-        return Err("Enter a Groq API key before starting online recognition.".into());
-    }
+    let api_key = if engine == "deepgram" {
+        Some(match api_key.filter(|key| !key.trim().is_empty()) {
+            Some(key) => key,
+            None => api_keys::load_api_key("deepgram")?.ok_or_else(|| {
+                "Enter a Deepgram key for this session or save one with Manage API keys."
+                    .to_string()
+            })?,
+        })
+    } else {
+        None
+    };
+    let groq_api_key = if engine == "groq" {
+        Some(match groq_api_key.filter(|key| !key.trim().is_empty()) {
+            Some(key) => key,
+            None => api_keys::load_api_key("groq")?.ok_or_else(|| {
+                "Enter a Groq key for this session or save one with Manage API keys.".to_string()
+            })?,
+        })
+    } else {
+        None
+    };
     let (stop_tx, stop_rx) = mpsc::channel();
     {
         let mut active = state
@@ -813,13 +833,15 @@ fn transcribe_with_deepgram(
     let body = response
         .into_string()
         .map_err(|error| format!("response read error: {error}"))?;
-    let result: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|error| format!("invalid response: {error}"))?;
-    Ok(result["results"]["channels"][0]["alternatives"][0]["transcript"]
-        .as_str()
-        .unwrap_or_default()
-        .trim()
-        .to_string())
+    let result: serde_json::Value =
+        serde_json::from_str(&body).map_err(|error| format!("invalid response: {error}"))?;
+    Ok(
+        result["results"]["channels"][0]["alternatives"][0]["transcript"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+    )
 }
 
 fn transcribe_with_groq(
@@ -838,9 +860,12 @@ fn transcribe_with_groq(
         ("temperature", "0"),
         ("prompt", GROQ_BIBLE_PROMPT),
     ] {
-        body.extend_from_slice(format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
-        ).as_bytes());
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
     }
     body.extend_from_slice(format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
@@ -850,15 +875,22 @@ fn transcribe_with_groq(
     let response = agent
         .post("https://api.groq.com/openai/v1/audio/transcriptions")
         .set("Authorization", &format!("Bearer {}", api_key.trim()))
-        .set("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
+        .set(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        )
         .send_bytes(&body)
         .map_err(|error| format!("request error: {error}"))?;
     let body = response
         .into_string()
         .map_err(|error| format!("response read error: {error}"))?;
-    let result: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|error| format!("invalid response: {error}"))?;
-    Ok(result["text"].as_str().unwrap_or_default().trim().to_string())
+    let result: serde_json::Value =
+        serde_json::from_str(&body).map_err(|error| format!("invalid response: {error}"))?;
+    Ok(result["text"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_string())
 }
 
 const GROQ_BIBLE_PROMPT: &str = concat!(
@@ -1053,9 +1085,7 @@ fn build_audio_stream(
             let counters = counters.clone();
             device.build_input_stream(
                 &config,
-                move |data: &[f32], _| {
-                    send_mono(data, channels, |sample| sample, &tx, &counters)
-                },
+                move |data: &[f32], _| send_mono(data, channels, |sample| sample, &tx, &counters),
                 error_callback,
                 Some(Duration::from_secs(1)),
             )
@@ -1134,10 +1164,7 @@ fn send_mono<T: Copy>(
             counters.chunks_dropped.fetch_add(1, Ordering::Relaxed);
         }
         Err(mpsc::TrySendError::Disconnected(_)) => {
-            counters
-                .chunks_disconnected
-                .fetch_add(1, Ordering::Relaxed);
+            counters.chunks_disconnected.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
-

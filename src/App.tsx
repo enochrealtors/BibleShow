@@ -96,6 +96,18 @@ type SavedPresentation = { id: number; title: string; slides: PresentationSlide[
 type LiveFeedInfo = { streamId: string; streamUrl: string }
 type AudioInput = { index: number; name: string; is_default: boolean }
 type SpeechTranscriptEvent = { text: string; final_segment: boolean; authoritative: boolean; engine: string; alternatives: string[]; secondary_asr_status: 'pending' | 'not_used' | 'unavailable' | 'both_results' | 'deepgram_result' | 'groq_result' }
+type ApiKeyProvider = 'deepgram' | 'groq'
+type SavedApiKeyStatus = { provider: ApiKeyProvider; saved: boolean }
+type FunctionTimer = { id: string; name: string; mode: 'countdown' | 'stopwatch'; durationSeconds: number; remainingSeconds: number; elapsedSeconds: number; running: boolean; anchorMs: number | null }
+type FunctionActionStep = { type: 'sendToLive'; reference: string } | { type: 'sendToPreview'; reference: string } | { type: 'clearOutput'; target: 'preview' | 'live' | 'both' } | { type: 'startTimer'; timerId: string } | { type: 'pauseTimer'; timerId: string } | { type: 'setVariable'; key: string; value: unknown } | { type: 'delay'; milliseconds: number }
+type FunctionCondition = { key: string; operator: 'equals' | 'notEquals' | 'contains' | 'greaterThan' | 'atLeast' | 'lessThan' | 'exists'; value: unknown }
+type FunctionAction = { id: string; name: string; steps: FunctionActionStep[] }
+type FunctionTrigger = { id: string; name: string; event: string; conditions: FunctionCondition[]; actionId: string; enabled: boolean }
+type FunctionsSnapshot = { variables: Record<string, unknown>; timers: FunctionTimer[]; actions: FunctionAction[]; triggers: FunctionTrigger[] }
+type FunctionActionMessage = { actionId: string; step: FunctionActionStep }
+type FunctionEditorDraft = { section: 'actions'; action: FunctionAction } | { section: 'timers'; timer: FunctionTimer } | { section: 'variables'; key: string; valueText: string } | { section: 'triggers'; trigger: FunctionTrigger }
+type MidiInputLike = { id: string; name?: string; onmidimessage: ((event: { data: Uint8Array }) => void) | null }
+type MidiAccessLike = { inputs: Map<string, MidiInputLike>; onstatechange: (() => void) | null }
 type SpeechStatusEvent = { status: 'listening' | 'stopped' | 'error'; message: string | null }
 type SpeechInputLevelEvent = { level: number }
 type DetectionRequest = { transcript: string; alternatives?: string[]; origin: 'manual' | 'microphone'; finalSegment: boolean; secondaryAsrStatus?: SpeechTranscriptEvent['secondary_asr_status'] }
@@ -668,6 +680,7 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
   const [speechInputLevel, setSpeechInputLevel] = useState(0)
   const [deepgramApiKey, setDeepgramApiKey] = useState('')
   const [groqApiKey, setGroqApiKey] = useState('')
+  const [apiKeyManagerOpen, setApiKeyManagerOpen] = useState(false)
   const [lastSpeechRecognition, setLastSpeechRecognition] = useState<{ engine: string; text: string; alternative: string } | null>(null)
   const [detectionSettings, setDetectionSettings] = useState(loadBibleDetectionSettings)
   const detectionSettingsRef = useRef(detectionSettings)
@@ -679,6 +692,8 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
   const speechAnalysisTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const previewedDetectionIdsRef = useRef(new Set<string>())
   const liveDetectionIdsRef = useRef(new Set<string>())
+  const functionsScriptureIdsRef = useRef(new Set<string>())
+  const functionActionStepRef = useRef<(step: FunctionActionStep) => void>(() => {})
   const [alertTitleDraft, setAlertTitleDraft] = useState('')
   const [alertDraft, setAlertDraft] = useState('')
   const [alertMode, setAlertMode] = useState<'static' | 'scrolling'>('static')
@@ -699,6 +714,7 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
     let active = true
     const cleanup: (() => void)[] = []
     void listen<SpeechTranscriptEvent>('bible-speech-transcript', (event) => {
+      if (event.payload.authoritative) void invoke('dispatch_function_event', { eventName: 'SPEECH_TRANSCRIPT', payload: { variables: { last_speech_transcript: event.payload.text, speech_engine: event.payload.engine } } }).catch(() => undefined)
       if (event.payload.authoritative) setLastSpeechRecognition({ engine: event.payload.engine, text: event.payload.text, alternative: event.payload.alternatives[0] ?? '' })
       if (!event.payload.authoritative) {
         setSpeechInterim(event.payload.text)
@@ -1052,6 +1068,23 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
   }, [liveSlide, livePlayback, activeAlert, presentationTheme, songThemeOverrides, selectedBibleTemplate, overlays, countdown])
 
   useEffect(() => {
+    if (isTauri()) void invoke('dispatch_function_event', { eventName: 'VARIABLE_CHANGED', payload: { variables: { is_live_mode: liveSlide !== null } } }).catch(() => undefined)
+  }, [liveSlide])
+
+  useEffect(() => {
+    if (!isTauri()) return
+    const onHotkey = (event: KeyboardEvent) => {
+      if (event.repeat || !(event.ctrlKey || event.altKey || event.metaKey)) return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
+      const parts = [event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.shiftKey && 'Shift', event.metaKey && 'Meta', event.key.length === 1 ? event.key.toUpperCase() : event.key].filter(Boolean)
+      void invoke('dispatch_function_event', { eventName: 'HOTKEY', payload: { variables: { last_hotkey: parts.join('+') } } }).catch(() => undefined)
+    }
+    window.addEventListener('keydown', onHotkey)
+    return () => window.removeEventListener('keydown', onHotkey)
+  }, [])
+
+  useEffect(() => {
     if (!isTauri()) return
     let active = true
     let unlisten: (() => void) | undefined
@@ -1399,6 +1432,34 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
     }))
   }
 
+  async function handleFunctionActionStep(step: FunctionActionStep) {
+    if (step.type === 'clearOutput') {
+      if (step.target === 'preview' || step.target === 'both') stagePreview(null, null)
+      if (step.target === 'live' || step.target === 'both') { setLiveSlide(null); setLivePosition(null); setLivePlayback(null) }
+      return
+    }
+    if (step.type !== 'sendToLive' && step.type !== 'sendToPreview') return
+    try {
+      const matches = await invoke<DetectedBibleReference[]>('detect_bible_references', { transcript: step.reference, translationId: 'KJV' })
+      const slides = matches.flatMap(slidesForDetectedReference)
+      if (!slides.length) { setPersistenceMessage(`No installed Bible passage matched “${step.reference}”.`); return }
+      if (step.type === 'sendToLive') presentSlides(slides)
+      else addManyToSequence(slides)
+    } catch (error) { setPersistenceMessage(String(error)) }
+  }
+
+  functionActionStepRef.current = handleFunctionActionStep
+
+  useEffect(() => {
+    if (!isTauri()) return
+    let active = true
+    let unlisten: (() => void) | undefined
+    void listen<FunctionActionMessage>('functions:action-step', (event) => {
+      if (active) void functionActionStepRef.current(event.payload.step)
+    }).then((stop) => { if (active) unlisten = stop; else stop() })
+    return () => { active = false; unlisten?.() }
+  }, [])
+
   const refreshAudioInputs = useCallback(async () => {
     try {
       const inputs = await invoke<AudioInput[]>('list_audio_inputs')
@@ -1432,9 +1493,10 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
       detectionTranscriptRef.current = ''
       previewedDetectionIdsRef.current.clear()
       liveDetectionIdsRef.current.clear()
+      functionsScriptureIdsRef.current.clear()
       setDetectionTranscript('')
       setDetectedReferences([])
-      await invoke('start_bible_microphone', { deviceIndex: selectedInput.index, engine, apiKey: engine === 'deepgram' ? deepgramApiKey : null, groqApiKey: engine === 'groq' ? groqApiKey : null })
+      await invoke('start_bible_microphone', { deviceIndex: selectedInput.index, engine, apiKey: engine === 'deepgram' ? deepgramApiKey.trim() || null : null, groqApiKey: engine === 'groq' ? groqApiKey.trim() || null : null })
     } catch (error) { setSpeechStatus('error'); setSpeechMessage(String(error)) }
   }
 
@@ -1466,6 +1528,14 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
       }
       const results = [...new Map([...quotations, ...references].map((candidate) => [candidate.reference, candidate])).values()]
       if (request.origin === 'manual' || results.length || request.finalSegment) setDetectedReferences(results)
+      if (request.origin === 'microphone' && request.finalSegment && results.length) {
+        const candidate = references[0] ?? quotations[0]
+        const eventId = `${candidate.detectionMethod ?? 'reference'}:${candidate.reference}`
+        if (!functionsScriptureIdsRef.current.has(eventId)) {
+          functionsScriptureIdsRef.current.add(eventId)
+          void invoke('dispatch_function_event', { eventName: 'SCRIPTURE_DETECTED', payload: { variables: { last_detected_verse: candidate.reference, confidence_score: candidate.matchScore ?? 1, is_live_mode: liveSlide !== null } } }).catch(() => undefined)
+        }
+      }
       const failedVariants = variants.filter(({ referenceResult, quoteResult }) => referenceResult.status === 'rejected' && quoteResult.status === 'rejected')
       if (failedVariants.length === variants.length) {
         const firstFailure = failedVariants[0].referenceResult
@@ -1852,11 +1922,12 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
           </details>
           <details className="display-control-group speech-detection-panel" open={speechStatus !== 'stopped'}>
             <summary>Microphone detection</summary>
-            <small>{detectionSettings.speechEngine === 'deepgram' ? 'Deepgram uses the key for this app session only; BibleShow does not save it. Audio is sent over HTTPS for transcription.' : detectionSettings.speechEngine === 'groq' ? 'Groq uses your key for this app session only; BibleShow does not save it. Audio is sent over HTTPS. Groq’s free plan has usage limits.' : 'Combined mode rechecks each phrase with the offline Qwen3 recognizer. Bible matching is English-only. Audio stays in memory and is discarded; it is never saved.'}</small>
+            <small>{detectionSettings.speechEngine === 'deepgram' ? 'Uses a saved operating-system key when available, or a session-only key below. Audio is sent over HTTPS to Deepgram.' : detectionSettings.speechEngine === 'groq' ? 'Uses a saved operating-system key when available, or a session-only key below. Audio is sent over HTTPS to Groq; free-plan usage limits apply.' : 'Combined mode rechecks each phrase with the offline Qwen3 recognizer. Bible matching is English-only. Audio stays in memory and is discarded; it is never saved.'}</small>
             <label>Input microphone<select value={selectedAudioInput} onChange={(event) => setSelectedAudioInput(event.target.value)}><option value="">Default microphone</option>{audioInputs.map((input) => <option key={input.index} value={input.index}>{input.name}{input.is_default ? ' · default' : ''}</option>)}</select></label>
             <label>Recognition mode<select value={detectionSettings.speechEngine} disabled={speechStatus === 'starting' || speechStatus === 'listening'} onChange={(event) => setDetectionSettings((settings) => ({ ...settings, speechEngine: event.target.value as BibleDetectionSettings['speechEngine'] }))}><option value="combined">Streaming + Qwen3 · offline</option><option value="streaming">Fast streaming only · offline</option><option value="deepgram">Deepgram Nova-3 · online</option><option value="groq">Groq Whisper Large v3 · online</option></select></label>
-            {detectionSettings.speechEngine === 'deepgram' && <label>Deepgram API key<input type="password" autoComplete="off" spellCheck={false} value={deepgramApiKey} onChange={(event) => setDeepgramApiKey(event.target.value)} placeholder="Enter the replacement key" /></label>}
-            {detectionSettings.speechEngine === 'groq' && <label>Groq API key<input type="password" autoComplete="off" spellCheck={false} value={groqApiKey} onChange={(event) => setGroqApiKey(event.target.value)} placeholder="Enter your Groq key for this session" /></label>}
+            <button type="button" onClick={() => setApiKeyManagerOpen(true)}>Manage saved API keys</button>
+            {detectionSettings.speechEngine === 'deepgram' && <label>Deepgram session key<input type="password" autoComplete="off" spellCheck={false} value={deepgramApiKey} onChange={(event) => setDeepgramApiKey(event.target.value)} placeholder="Leave blank to use the saved key" /></label>}
+            {detectionSettings.speechEngine === 'groq' && <label>Groq session key<input type="password" autoComplete="off" spellCheck={false} value={groqApiKey} onChange={(event) => setGroqApiKey(event.target.value)} placeholder="Leave blank to use the saved key" /></label>}
             <label className="speech-detection-toggle"><input type="checkbox" checked={detectionSettings.detectWhileListening} onChange={(event) => setDetectionSettings((settings) => ({ ...settings, detectWhileListening: event.target.checked }))} />Detect Bible matches while listening</label>
             <label className="speech-detection-toggle"><input type="checkbox" checked={detectionSettings.directReferencesToLive} onChange={(event) => setDetectionSettings((settings) => ({ ...settings, directReferencesToLive: event.target.checked }))} />Auto-send confirmed verse references to Live</label>
             <label className="speech-detection-toggle"><input type="checkbox" checked={false} disabled title="Available after semantic matching is calibrated" />Send paraphrases to Live automatically</label>
@@ -1889,8 +1960,65 @@ function PresentationWorkspace({ onBack, onRefreshLibrary }: { onBack: () => voi
       </div>
       {songEditorRequest && <SongEditorDialog key={songEditorRequest.request} songId={songEditorRequest.songId} onClose={() => setSongEditorRequest(null)} onSaved={() => { setSongEditorRequest(null); setResourceRevision((revision) => revision + 1); onRefreshLibrary(); setPersistenceMessage('Song saved permanently in the lyrics library.') }} />}
       {songExportRequest && <SongExportDialog key={songExportRequest.request} songIds={songExportRequest.songIds} onClose={() => setSongExportRequest(null)} />}
+      {apiKeyManagerOpen && <ApiKeyManagerDialog onClose={() => setApiKeyManagerOpen(false)} />}
     </section>
   )
+}
+
+function ApiKeyManagerDialog({ onClose }: { onClose: () => void }) {
+  const [statuses, setStatuses] = useState<Record<ApiKeyProvider, boolean>>({ deepgram: false, groq: false })
+  const [drafts, setDrafts] = useState<Record<ApiKeyProvider, string>>({ deepgram: '', groq: '' })
+  const [busy, setBusy] = useState<ApiKeyProvider | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [message, setMessage] = useState('')
+  const providers: { id: ApiKeyProvider; name: string }[] = [{ id: 'deepgram', name: 'Deepgram' }, { id: 'groq', name: 'Groq' }]
+
+  useEffect(() => {
+    if (!isTauri()) { setMessage('Saved API keys are available in the BibleShow desktop app.'); setLoading(false); return }
+    invoke<SavedApiKeyStatus[]>('get_saved_api_key_status')
+      .then((items) => setStatuses({ deepgram: Boolean(items.find((item) => item.provider === 'deepgram')?.saved), groq: Boolean(items.find((item) => item.provider === 'groq')?.saved) }))
+      .catch((error) => setMessage(String(error)))
+      .finally(() => setLoading(false))
+  }, [])
+
+  async function save(provider: ApiKeyProvider) {
+    const key = drafts[provider].trim()
+    if (!key) { setMessage('Enter a key before saving.'); return }
+    setBusy(provider)
+    setMessage('')
+    try {
+      await invoke('save_api_key', { provider, key })
+      setStatuses((current) => ({ ...current, [provider]: true }))
+      setDrafts((current) => ({ ...current, [provider]: '' }))
+      setMessage(`${providers.find((item) => item.id === provider)?.name} key saved in the operating-system credential store.`)
+    } catch (error) { setMessage(String(error)) }
+    finally { setBusy(null) }
+  }
+
+  async function remove(provider: ApiKeyProvider) {
+    setBusy(provider)
+    setMessage('')
+    try {
+      await invoke('delete_api_key', { provider })
+      setStatuses((current) => ({ ...current, [provider]: false }))
+      setDrafts((current) => ({ ...current, [provider]: '' }))
+      setMessage(`${providers.find((item) => item.id === provider)?.name} saved key deleted.`)
+    } catch (error) { setMessage(String(error)) }
+    finally { setBusy(null) }
+  }
+
+  return <div className="project-change-backdrop api-key-manager-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <section className="project-change-dialog api-key-manager-dialog" role="dialog" aria-modal="true" aria-labelledby="api-key-manager-title">
+      <header><div><h2 id="api-key-manager-title">Manage API keys</h2><p>Keys are stored in Windows Credential Manager or Ubuntu Secret Service. They stay out of BibleShow project files and are never sent back to the interface after saving.</p></div><button type="button" aria-label="Close API key manager" onClick={onClose}>×</button></header>
+      {providers.map(({ id, name }) => <section className="api-key-manager-provider" key={id}>
+        <div className="api-key-manager-provider-heading"><strong>{name}</strong><small>{loading ? 'Checking secure storage…' : statuses[id] ? 'Saved securely' : 'No saved key'}</small></div>
+        <label>{statuses[id] ? 'Enter a replacement key to edit' : 'API key'}<input type="password" autoComplete="new-password" spellCheck={false} value={drafts[id]} onChange={(event) => setDrafts((current) => ({ ...current, [id]: event.target.value }))} placeholder={statuses[id] ? 'Saved key is hidden' : `Enter ${name} API key`} /></label>
+        <div className="api-key-manager-actions"><button type="button" className="save-presentation-button" disabled={loading || busy !== null || !drafts[id].trim()} onClick={() => void save(id)}>{busy === id ? 'Saving…' : statuses[id] ? 'Update key' : 'Save key'}</button><button type="button" disabled={loading || busy !== null || !statuses[id]} onClick={() => void remove(id)}>Delete saved key</button></div>
+      </section>)}
+      {message && <p className="api-key-manager-message" role="status">{message}</p>}
+      <div className="api-key-manager-footer"><button type="button" onClick={onClose}>Close</button></div>
+    </section>
+  </div>
 }
 
 function PresentationLibraryFeed({ presentations, searchQuery, showSlideCount, onRefreshShows, onPreview, onSendLive, onAdd, onAddMany, onOpenExternal, onDeleteFile, powerpointSession, onStartPowerpoint, onStopPowerpoint }: {
@@ -2371,24 +2499,215 @@ function ThemesFeed({ searchQuery, theme, onSelect, liveFeed, resourceRevision, 
 }
 
 function FunctionsFeed({ searchQuery, countdown, onChange }: { searchQuery: string; countdown: CountdownFunction; onChange: (value: CountdownFunction) => void }) {
+  const sections = [{ id: 'actions', label: 'Actions' }, { id: 'timers', label: 'Timers' }, { id: 'variables', label: 'Variables' }, { id: 'triggers', label: 'Triggers' }] as const
+  const [section, setSection] = useState<(typeof sections)[number]['id']>('actions')
+  const [snapshot, setSnapshot] = useState<FunctionsSnapshot>({ variables: {}, timers: [], actions: [], triggers: [] })
+  const [editor, setEditor] = useState<FunctionEditorDraft | null>(null)
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
   const [minutes, setMinutes] = useState(5)
-  const showCountdown = !searchQuery.trim() || 'service countdown timer'.includes(searchQuery.trim().toLowerCase())
-  function start() {
+  const [midiInputs, setMidiInputs] = useState<{ id: string; name: string }[]>([])
+  const [selectedMidiInput, setSelectedMidiInput] = useState('')
+  const selectedMidiInputRef = useRef(selectedMidiInput)
+  selectedMidiInputRef.current = selectedMidiInput
+  const [midiConnected, setMidiConnected] = useState(false)
+  const midiAccessRef = useRef<MidiAccessLike | null>(null)
+  const query = searchQuery.trim().toLowerCase()
+
+  useEffect(() => {
+    if (!isTauri()) return
+    let active = true
+    const listeners: (() => void)[] = []
+    invoke<FunctionsSnapshot>('get_functions_state').then((value) => { if (active) setSnapshot(value) }).catch((error) => { if (active) setMessage(String(error)) })
+    void listen<FunctionsSnapshot>('functions:state', (event) => setSnapshot(event.payload)).then((stop) => { if (active) listeners.push(stop); else stop() })
+    void listen<FunctionTimer>('functions:timer-tick', (event) => setSnapshot((current) => ({ ...current, timers: current.timers.map((timer) => timer.id === event.payload.id ? event.payload : timer) }))).then((stop) => { if (active) listeners.push(stop); else stop() })
+    void listen<FunctionTimer>('functions:timer-complete', (event) => { setSnapshot((current) => ({ ...current, timers: current.timers.map((timer) => timer.id === event.payload.id ? event.payload : timer) })); setMessage(`${event.payload.name} completed.`) }).then((stop) => { if (active) listeners.push(stop); else stop() })
+    void listen<{ event: string }>('functions:event', (event) => setMessage(`Event received: ${event.payload.event}`)).then((stop) => { if (active) listeners.push(stop); else stop() })
+    void listen<{ id: string; name: string }>('functions:action-started', (event) => setMessage(`Running ${event.payload.name}…`)).then((stop) => { if (active) listeners.push(stop); else stop() })
+    void listen<{ id: string }>('functions:action-complete', () => setMessage('Action finished.')).then((stop) => { if (active) listeners.push(stop); else stop() })
+    return () => { active = false; listeners.forEach((stop) => stop()) }
+  }, [])
+
+  function attachMidiInputs(access = midiAccessRef.current) {
+    if (!access) return
+    for (const input of access.inputs.values()) input.onmidimessage = null
+    const inputs = [...access.inputs.values()]
+    setMidiInputs(inputs.map((input) => ({ id: input.id, name: input.name || 'MIDI input' })))
+    const connectedInputs = inputs.filter((input) => !selectedMidiInputRef.current || input.id === selectedMidiInputRef.current)
+    for (const input of connectedInputs) {
+      input.onmidimessage = (event) => {
+        const [status = 0, data1 = 0, data2 = 0] = event.data
+        const device = input.name || input.id
+        const label = `${device}: ${status.toString(16).padStart(2, '0')} ${data1.toString(16).padStart(2, '0')} ${data2.toString(16).padStart(2, '0')}`
+        void invoke('dispatch_function_event', { eventName: 'MIDI', payload: { variables: { last_midi_event: label, midi_device: device, midi_status: status, midi_channel: (status & 0x0f) + 1, midi_data1: data1, midi_data2: data2 } } }).catch((error) => setMessage(String(error)))
+      }
+    }
+    setMidiConnected(connectedInputs.length > 0)
+    if (!connectedInputs.length && midiAccessRef.current) setMessage('The selected MIDI input is disconnected.')
+  }
+
+  async function connectMidi() {
+    const requestMidiAccess = (navigator as Navigator & { requestMIDIAccess?: (options?: { sysex?: boolean }) => Promise<MidiAccessLike> }).requestMIDIAccess
+    if (!requestMidiAccess) { setMessage('MIDI input is not available in this app window.'); return }
+    try {
+      const access = await requestMidiAccess.call(navigator, { sysex: false })
+      midiAccessRef.current = access
+      access.onstatechange = () => attachMidiInputs(access)
+      attachMidiInputs(access)
+      setMessage(access.inputs.size ? 'MIDI input connected.' : 'No MIDI input is connected yet. Connect a device and try again.')
+    } catch (error) { setMessage(`Could not connect MIDI input: ${String(error)}`) }
+  }
+
+  function disconnectMidi() {
+    const access = midiAccessRef.current
+    if (!access) return
+    access.onstatechange = null
+    for (const input of access.inputs.values()) input.onmidimessage = null
+    midiAccessRef.current = null
+    setMidiConnected(false)
+    setMidiInputs([])
+    setMessage('MIDI input disconnected.')
+  }
+
+  useEffect(() => () => {
+    const access = midiAccessRef.current
+    if (!access) return
+    access.onstatechange = null
+    for (const input of access.inputs.values()) input.onmidimessage = null
+  }, [])
+
+  useEffect(() => { if (midiAccessRef.current) attachMidiInputs() }, [selectedMidiInput])
+
+  function createDraft() {
+    const id = crypto.randomUUID()
+    if (section === 'actions') setEditor({ section, action: { id, name: '', steps: [{ type: 'sendToPreview', reference: '{{last_detected_verse}}' }] } })
+    else if (section === 'timers') setEditor({ section, timer: { id, name: '', mode: 'countdown', durationSeconds: 300, remainingSeconds: 300, elapsedSeconds: 0, running: false, anchorMs: null } })
+    else if (section === 'variables') setEditor({ section, key: '', valueText: '""' })
+    else setEditor({ section, trigger: { id, name: '', event: 'SCRIPTURE_DETECTED', conditions: [], actionId: snapshot.actions[0]?.id ?? '', enabled: true } })
+  }
+
+  async function saveDraft(draft: FunctionEditorDraft): Promise<boolean> {
+    setBusy(true); setMessage('')
+    try {
+      if (draft.section === 'actions') await invoke('save_function_action', { action: draft.action })
+      else if (draft.section === 'timers') await invoke('save_function_timer', { timer: draft.timer })
+      else if (draft.section === 'variables') await invoke('save_function_variable', { key: draft.key, value: parseFunctionValue(draft.valueText) })
+      else await invoke('save_function_trigger', { trigger: draft.trigger })
+      setMessage(`${sections.find((item) => item.id === draft.section)?.label.slice(0, -1) ?? 'Item'} saved.`)
+      return true
+    } catch (error) { setMessage(String(error)); return false }
+    finally { setBusy(false) }
+  }
+
+  async function deleteItem(kind: 'actions' | 'timers' | 'variables' | 'triggers', id: string) {
+    if (!window.confirm('Delete this Functions item?')) return
+    try {
+      const command = { actions: 'delete_function_action', timers: 'delete_function_timer', variables: 'delete_function_variable', triggers: 'delete_function_trigger' }[kind]
+      await invoke(command, kind === 'variables' ? { key: id } : { id })
+      setMessage('Functions item deleted.')
+    } catch (error) { setMessage(String(error)) }
+  }
+
+  async function setTimer(id: string, running: boolean, reset = false) {
+    try { await invoke('set_function_timer_state', { id, running, reset }) }
+    catch (error) { setMessage(String(error)) }
+  }
+
+  function editVariable(key: string, value: unknown) {
+    setEditor({ section: 'variables', key, valueText: JSON.stringify(value) ?? 'null' })
+  }
+
+  const visibleActions = snapshot.actions.filter((item) => `${item.name} ${item.steps.map((step) => step.type).join(' ')}`.toLowerCase().includes(query))
+  const visibleTimers = snapshot.timers.filter((item) => `${item.name} ${item.mode}`.toLowerCase().includes(query))
+  const visibleVariables = Object.entries(snapshot.variables).filter(([key, value]) => `${key} ${JSON.stringify(value)}`.toLowerCase().includes(query))
+  const visibleTriggers = snapshot.triggers.filter((item) => `${item.name} ${item.event} ${item.actionId}`.toLowerCase().includes(query))
+  const label = sections.find((item) => item.id === section)?.label ?? 'Actions'
+
+  function startServiceCountdown() {
     const seconds = Math.max(60, Math.min(240 * 60, Math.round(minutes) * 60))
     onChange({ durationSeconds: seconds, remainingSeconds: seconds, endsAtMs: currentTimeMs() + seconds * 1000, running: true, visible: true })
   }
-  function togglePause() {
+  function toggleServiceCountdown() {
     if (countdown.running && countdown.endsAtMs) {
       const remainingSeconds = Math.max(0, Math.ceil((countdown.endsAtMs - currentTimeMs()) / 1000))
       onChange({ ...countdown, remainingSeconds, endsAtMs: null, running: false })
-    } else if (countdown.remainingSeconds > 0) {
-      onChange({ ...countdown, endsAtMs: currentTimeMs() + countdown.remainingSeconds * 1000, running: true, visible: true })
-    }
+    } else if (countdown.remainingSeconds > 0) onChange({ ...countdown, endsAtMs: currentTimeMs() + countdown.remainingSeconds * 1000, running: true, visible: true })
   }
-  function reset() {
-    onChange({ ...countdown, remainingSeconds: countdown.durationSeconds, endsAtMs: null, running: false, visible: true })
+  function resetServiceCountdown() { onChange({ ...countdown, remainingSeconds: countdown.durationSeconds, endsAtMs: null, running: false, visible: true }) }
+
+  return <section className="functions-workspace">
+    <nav className="functions-sidebar" aria-label="Functions categories">{sections.map((item) => <button type="button" key={item.id} className={section === item.id ? 'selected' : ''} onClick={() => setSection(item.id)}>{item.label}</button>)}</nav>
+    <div className="functions-main-panel">
+      <header><strong>{label}</strong><small>Build reusable actions, timers, variables, and event triggers.</small></header>
+      {section === 'actions' && <div className="functions-item-list">{visibleActions.map((action) => <article className="functions-item" key={action.id}><div><strong>{action.name}</strong><small>{action.steps.length} step{action.steps.length === 1 ? '' : 's'}</small></div><div className="functions-item-actions"><button type="button" className="save-presentation-button" onClick={() => void invoke('run_function_action', { id: action.id }).catch((error) => setMessage(String(error)))}>Run</button><button type="button" onClick={() => setEditor({ section: 'actions', action })}>Edit</button><button type="button" onClick={() => void deleteItem('actions', action.id)}>Delete</button></div></article>)}{!visibleActions.length && <p className="functions-empty">{snapshot.actions.length && query ? 'No actions match this search.' : 'Nothing here'}</p>}</div>}
+      {section === 'timers' && <div className="functions-item-list">
+        {(!query || 'service countdown timer'.includes(query)) && <article className="function-card functions-service-timer"><div><strong>Service countdown</strong><small>Existing audience countdown display.</small></div><label>Minutes<input type="number" min={1} max={240} step={1} value={minutes} onChange={(event) => setMinutes(Number(event.target.value) || 1)} /></label><div className="function-timer-preview"><CountdownReadout timer={countdown} /></div><div className="function-actions">{!countdown.running && countdown.remainingSeconds === countdown.durationSeconds ? <button className="save-presentation-button" onClick={startServiceCountdown}>Start countdown</button> : <button className="save-presentation-button" onClick={toggleServiceCountdown}>{countdown.running ? 'Pause' : countdown.remainingSeconds > 0 ? 'Resume' : 'Start again'}</button>}<button onClick={resetServiceCountdown}>Reset</button><button onClick={() => onChange({ ...countdown, visible: !countdown.visible })}>{countdown.visible ? 'Hide from output' : 'Show on output'}</button></div></article>}
+        {visibleTimers.map((timer) => <article className="functions-item" key={timer.id}><div><strong>{timer.name}</strong><small>{timer.mode === 'countdown' ? `Countdown · ${formatFunctionTime(timer.remainingSeconds)}` : `Stopwatch · ${formatFunctionTime(timer.elapsedSeconds)}`}{timer.running ? ' · Running' : ''}</small></div><div className="functions-item-actions"><button type="button" className="save-presentation-button" onClick={() => void setTimer(timer.id, !timer.running)}>{timer.running ? 'Pause' : 'Start'}</button><button type="button" onClick={() => void setTimer(timer.id, false, true)}>Reset</button><button type="button" onClick={() => setEditor({ section: 'timers', timer })}>Edit</button><button type="button" onClick={() => void deleteItem('timers', timer.id)}>Delete</button></div></article>)}
+        {!visibleTimers.length && query && <p className="functions-empty">No timers match this search.</p>}
+      </div>}
+      {section === 'variables' && <div className="functions-item-list">{visibleVariables.map(([key, value]) => <article className="functions-item" key={key}><div><strong>{key}</strong><small>{JSON.stringify(value)}</small></div><div className="functions-item-actions"><button type="button" onClick={() => editVariable(key, value)}>Edit</button>{!['last_detected_verse', 'confidence_score', 'is_live_mode', 'last_speech_transcript', 'speech_engine', 'last_hotkey', 'last_midi_event', 'midi_device', 'midi_status', 'midi_channel', 'midi_data1', 'midi_data2', 'timer_id', 'timer_name', 'remaining_seconds', 'elapsed_seconds'].includes(key) && <button type="button" onClick={() => void deleteItem('variables', key)}>Delete</button>}</div></article>)}{!visibleVariables.length && <p className="functions-empty">{Object.keys(snapshot.variables).length && query ? 'No variables match this search.' : 'Nothing here'}</p>}<small className="functions-note">Live variables include scripture matches, transcript, Live mode, hotkeys, MIDI messages and timers. Quote match scores are similarity scores, not calibrated accuracy.</small></div>}
+      {section === 'triggers' && <>
+        <div className="functions-midi-panel"><div><strong>MIDI input</strong><small>{midiConnected ? 'Listening for controller events' : 'Connect a MIDI controller to trigger actions'}</small></div><select value={selectedMidiInput} onChange={(event) => setSelectedMidiInput(event.target.value)} aria-label="MIDI input device"><option value="">All devices</option>{midiInputs.map((input) => <option value={input.id} key={input.id}>{input.name}</option>)}</select><button type="button" onClick={() => midiConnected ? disconnectMidi() : void connectMidi()}>{midiConnected ? 'Disconnect' : 'Connect MIDI'}</button></div>
+        <div className="functions-item-list">{visibleTriggers.map((trigger) => <article className="functions-item" key={trigger.id}><div><strong>{trigger.name}</strong><small>{trigger.event} · {trigger.conditions.length ? `${trigger.conditions.length} condition${trigger.conditions.length === 1 ? '' : 's'}` : 'No conditions'} · {snapshot.actions.find((item) => item.id === trigger.actionId)?.name ?? 'Missing action'}</small></div><div className="functions-item-actions"><button type="button" aria-pressed={trigger.enabled} onClick={() => void invoke('save_function_trigger', { trigger: { ...trigger, enabled: !trigger.enabled } }).catch((error) => setMessage(String(error)))}>{trigger.enabled ? 'Enabled' : 'Disabled'}</button><button type="button" onClick={() => setEditor({ section: 'triggers', trigger })}>Edit</button><button type="button" onClick={() => void deleteItem('triggers', trigger.id)}>Delete</button></div></article>)}{!visibleTriggers.length && <p className="functions-empty">{snapshot.triggers.length && query ? 'No triggers match this search.' : 'Nothing here'}</p>}</div>
+      </>}
+      {message && <p className="functions-status" role="status">{message}</p>}
+    </div>
+    <button className="functions-new-button" type="button" onClick={createDraft}>＋ New {label.slice(0, -1).toLowerCase()}</button>
+    {editor && <FunctionEditorDialog key={editor.section === 'actions' ? `actions-${editor.action.id}` : editor.section === 'timers' ? `timers-${editor.timer.id}` : editor.section === 'triggers' ? `triggers-${editor.trigger.id}` : `variables-${editor.key || 'new'}`} draft={editor} timers={snapshot.timers} variables={Object.keys(snapshot.variables)} actions={snapshot.actions} busy={busy} onClose={() => setEditor(null)} onSave={saveDraft} />}
+  </section>
+}
+
+function parseFunctionValue(value: string): unknown {
+  try { return JSON.parse(value) } catch { return value }
+}
+
+function formatFunctionTime(seconds: number) {
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const remainder = seconds % 60
+  return [hours, minutes, remainder].map((value) => String(value).padStart(2, '0')).join(':')
+}
+
+function FunctionEditorDialog({ draft, timers, variables, actions, busy, onClose, onSave }: { draft: FunctionEditorDraft; timers: FunctionTimer[]; variables: string[]; actions: FunctionAction[]; busy: boolean; onClose: () => void; onSave: (draft: FunctionEditorDraft) => Promise<boolean> }) {
+  const [value, setValue] = useState(draft)
+  const [newStepType, setNewStepType] = useState<FunctionActionStep['type']>('sendToPreview')
+  function patchAction(patch: Partial<FunctionAction>) { setValue((current) => current.section === 'actions' ? { ...current, action: { ...current.action, ...patch } } : current) }
+  function patchTimer(patch: Partial<FunctionTimer>) { setValue((current) => current.section === 'timers' ? { ...current, timer: { ...current.timer, ...patch } } : current) }
+  function patchTrigger(patch: Partial<FunctionTrigger>) { setValue((current) => current.section === 'triggers' ? { ...current, trigger: { ...current.trigger, ...patch } } : current) }
+  function addStep() {
+    if (value.section !== 'actions') return
+    const step: FunctionActionStep = newStepType === 'sendToLive' || newStepType === 'sendToPreview' ? { type: newStepType, reference: '{{last_detected_verse}}' }
+      : newStepType === 'clearOutput' ? { type: 'clearOutput', target: 'both' }
+        : newStepType === 'startTimer' || newStepType === 'pauseTimer' ? { type: newStepType, timerId: timers[0]?.id ?? '' }
+          : newStepType === 'setVariable' ? { type: 'setVariable', key: 'last_detected_verse', value: '' }
+            : { type: 'delay', milliseconds: 500 }
+    patchAction({ steps: [...value.action.steps, step] })
   }
-  return <section className="resource-tool-feed"><header><strong>Functions</strong><span>Small operator tools that can be shown over Live output.</span></header>{showCountdown ? <article className="function-card"><div><strong>Service countdown</strong><small>Start a local countdown and show it as a separate output layer.</small></div><label>Minutes<input type="number" min={1} max={240} step={1} value={minutes} onChange={(event) => setMinutes(Number(event.target.value) || 1)} /></label><div className="function-timer-preview"><CountdownReadout timer={countdown} /></div><div className="function-actions">{!countdown.running && countdown.remainingSeconds === countdown.durationSeconds ? <button className="save-presentation-button" onClick={start}>Start countdown</button> : <button className="save-presentation-button" onClick={togglePause}>{countdown.running ? 'Pause' : countdown.remainingSeconds > 0 ? 'Resume' : 'Start again'}</button>}<button onClick={reset}>Reset</button><button onClick={() => onChange({ ...countdown, visible: !countdown.visible })} aria-pressed={countdown.visible}>{countdown.visible ? 'Hide from output' : 'Show on output'}</button></div><p>The countdown runs on this computer. Pause it before changing its duration. It can be shown or hidden without stopping.</p></article> : <p className="source-error">No functions match this search.</p>}<div className="feed-coming-soon function-roadmap"><strong>More functions</strong><p>Timers are the first working function. Actions, variables, and audience interactions are later additions.</p></div></section>
+  function patchStep(index: number, patch: Record<string, unknown>) {
+    if (value.section !== 'actions') return
+    patchAction({ steps: value.action.steps.map((step, itemIndex) => itemIndex === index ? { ...step, ...patch } as FunctionActionStep : step) })
+  }
+  async function submit(event: React.FormEvent) { event.preventDefault(); if (await onSave(value)) onClose() }
+
+  return <div className="project-change-backdrop functions-editor-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><form className="project-change-dialog functions-editor-dialog" role="dialog" aria-modal="true" onSubmit={(event) => void submit(event)}>
+    <header><div><h2>{value.section === 'actions' ? 'Edit action' : value.section === 'timers' ? 'Edit timer' : value.section === 'variables' ? 'Edit variable' : 'Edit trigger'}</h2><p>Changes are saved on this computer.</p></div><button type="button" aria-label="Close editor" onClick={onClose}>×</button></header>
+    {value.section === 'actions' && <>
+      <label>Name<input maxLength={80} value={value.action.name} onChange={(event) => patchAction({ name: event.target.value })} required /></label>
+      <strong>Steps</strong>
+      {value.action.steps.map((step, index) => <section className="function-step-editor" key={`${step.type}-${index}`}><header><strong>{index + 1}. {step.type.replace(/[A-Z]/g, (char) => ` ${char.toLowerCase()}`)}</strong><button type="button" onClick={() => patchAction({ steps: value.action.steps.filter((_, itemIndex) => itemIndex !== index) })}>Remove</button></header>
+        {(step.type === 'sendToLive' || step.type === 'sendToPreview') && <label>Bible reference<input value={step.reference} onChange={(event) => patchStep(index, { reference: event.target.value })} placeholder="John 3:16 or {{last_detected_verse}}" /></label>}
+        {step.type === 'clearOutput' && <label>Clear<select value={step.target} onChange={(event) => patchStep(index, { target: event.target.value })}><option value="both">Preview and Live</option><option value="preview">Preview</option><option value="live">Live</option></select></label>}
+        {(step.type === 'startTimer' || step.type === 'pauseTimer') && <label>Timer<select value={step.timerId} onChange={(event) => patchStep(index, { timerId: event.target.value })}><option value="">Choose a timer</option>{timers.map((timer) => <option key={timer.id} value={timer.id}>{timer.name}</option>)}</select></label>}
+        {step.type === 'setVariable' && <><label>Variable name<input value={step.key} onChange={(event) => patchStep(index, { key: event.target.value })} /></label><label>Value (JSON or text)<input value={typeof step.value === 'string' ? step.value : JSON.stringify(step.value)} onChange={(event) => patchStep(index, { value: parseFunctionValue(event.target.value) })} /></label></>}
+        {step.type === 'delay' && <label>Wait (milliseconds)<input type="number" min={0} max={120000} value={step.milliseconds} onChange={(event) => patchStep(index, { milliseconds: Number(event.target.value) || 0 })} /></label>}
+      </section>)}
+      <div className="function-add-step"><select value={newStepType} onChange={(event) => setNewStepType(event.target.value as FunctionActionStep['type'])}><option value="sendToPreview">Send verse to Preview</option><option value="sendToLive">Send verse to Live</option><option value="clearOutput">Clear output</option><option value="startTimer">Start timer</option><option value="pauseTimer">Pause timer</option><option value="setVariable">Set variable</option><option value="delay">Delay</option></select><button type="button" onClick={addStep}>Add step</button></div>
+    </>}
+    {value.section === 'timers' && <><label>Name<input maxLength={80} value={value.timer.name} onChange={(event) => patchTimer({ name: event.target.value })} required /></label><label>Timer type<select value={value.timer.mode} onChange={(event) => patchTimer({ mode: event.target.value as FunctionTimer['mode'] })}><option value="countdown">Countdown</option><option value="stopwatch">Stopwatch</option></select></label>{value.timer.mode === 'countdown' && <label>Duration (seconds)<input type="number" min={1} max={86400} value={value.timer.durationSeconds} onChange={(event) => patchTimer({ durationSeconds: Number(event.target.value) || 1, remainingSeconds: Number(event.target.value) || 1 })} /></label>}</>}
+    {value.section === 'variables' && <><label>Variable name<input maxLength={80} value={value.key} disabled={Boolean(value.key)} onChange={(event) => setValue((current) => current.section === 'variables' ? { ...current, key: event.target.value } : current)} required /></label><label>Value (JSON or text)<input value={value.valueText} onChange={(event) => setValue((current) => current.section === 'variables' ? { ...current, valueText: event.target.value } : current)} placeholder={'"Welcome" or 90 or true'} /></label></>}
+    {value.section === 'triggers' && <><label>Name<input maxLength={80} value={value.trigger.name} onChange={(event) => patchTrigger({ name: event.target.value })} required /></label><label>When this event occurs<select value={value.trigger.event} onChange={(event) => patchTrigger({ event: event.target.value })}><option value="SCRIPTURE_DETECTED">Bible passage detected</option><option value="SPEECH_TRANSCRIPT">Speech transcript received</option><option value="TIMER_TICK">Timer tick</option><option value="TIMER_COMPLETE">Timer completed</option><option value="VARIABLE_CHANGED">Variable changed</option><option value="HOTKEY">Keyboard shortcut</option><option value="MIDI">MIDI event</option></select></label><label>Run action<select value={value.trigger.actionId} onChange={(event) => patchTrigger({ actionId: event.target.value })} required><option value="">Choose an action</option>{actions.map((action) => <option key={action.id} value={action.id}>{action.name}</option>)}</select></label><strong>Conditions (all must match)</strong>{value.trigger.event === 'MIDI' && <small>MIDI triggers require a condition to avoid firing for every controller message. Match note, channel, device, or message values.</small>}{value.trigger.conditions.map((condition, index) => <section className="function-condition-editor" key={index}><label>Variable<select value={condition.key} onChange={(event) => patchTrigger({ conditions: value.trigger.conditions.map((item, itemIndex) => itemIndex === index ? { ...item, key: event.target.value } : item) })}>{[...new Set([...variables, condition.key])].map((key) => <option key={key} value={key}>{key}</option>)}</select></label><label>Rule<select value={condition.operator} onChange={(event) => patchTrigger({ conditions: value.trigger.conditions.map((item, itemIndex) => itemIndex === index ? { ...item, operator: event.target.value as FunctionCondition['operator'] } : item) })}><option value="equals">Equals</option><option value="notEquals">Does not equal</option><option value="contains">Contains</option><option value="greaterThan">Greater than</option><option value="atLeast">At least</option><option value="lessThan">Less than</option><option value="exists">Exists</option></select></label>{condition.operator !== 'exists' && <label>Value<input value={typeof condition.value === 'string' ? condition.value : JSON.stringify(condition.value)} onChange={(event) => patchTrigger({ conditions: value.trigger.conditions.map((item, itemIndex) => itemIndex === index ? { ...item, value: parseFunctionValue(event.target.value) } : item) })} /></label>}<button type="button" onClick={() => patchTrigger({ conditions: value.trigger.conditions.filter((_, itemIndex) => itemIndex !== index) })}>Remove condition</button></section>)}<button type="button" onClick={() => patchTrigger({ conditions: [...value.trigger.conditions, { key: value.trigger.event === 'MIDI' ? 'midi_data1' : variables[0] ?? 'last_detected_verse', operator: 'equals', value: '' }] })}>Add condition</button></>}
+    <div className="functions-editor-footer"><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="save-presentation-button" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button></div>
+  </form></div>
 }
 
 function OverlaysFeed({ searchQuery, overlays, onChange }: { searchQuery: string; overlays: DisplayOverlay[]; onChange: (value: DisplayOverlay[] | ((current: DisplayOverlay[]) => DisplayOverlay[])) => void }) {
@@ -3426,4 +3745,3 @@ function LiveVideo({ stream, label }: { stream: MediaStream | null; label: strin
 }
 
 export default App
-
